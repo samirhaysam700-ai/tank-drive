@@ -194,15 +194,24 @@ class _TransferCard extends ConsumerWidget {
                   ),
                 ),
                 if (task.status != TransferStatus.completed) ...[
-                  IconButton(
-                    icon: Icon(
-                      task.status == TransferStatus.paused
-                          ? Icons.play_arrow_rounded
-                          : Icons.pause_rounded,
+                  if (task.status == TransferStatus.failed ||
+                      task.status == TransferStatus.floodWait)
+                    IconButton(
+                      tooltip: s.t('إعادة المحاولة', 'Retry'),
+                      icon: const Icon(Icons.refresh_rounded, color: AppColors.warning),
+                      onPressed: () =>
+                          ref.read(transfersProvider.notifier).retry(task.id),
+                    )
+                  else
+                    IconButton(
+                      icon: Icon(
+                        task.status == TransferStatus.paused
+                            ? Icons.play_arrow_rounded
+                            : Icons.pause_rounded,
+                      ),
+                      onPressed: () =>
+                          ref.read(transfersProvider.notifier).togglePause(task.id),
                     ),
-                    onPressed: () =>
-                        ref.read(transfersProvider.notifier).togglePause(task.id),
-                  ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded),
                     onPressed: () =>
@@ -217,30 +226,45 @@ class _TransferCard extends ConsumerWidget {
               ClipRRect(
                 borderRadius: BorderRadius.circular(99),
                 child: LinearProgressIndicator(
-                  value: task.progress,
+                  value: task.status == TransferStatus.active && task.progress == 0
+                      ? null
+                      : task.progress,
                   minHeight: 7,
-                  color: task.status == TransferStatus.paused
-                      ? AppColors.warning
-                      : scheme.primary,
+                  color: task.status == TransferStatus.failed
+                      ? AppColors.danger
+                      : (task.status == TransferStatus.paused ||
+                              task.status == TransferStatus.floodWait)
+                          ? AppColors.warning
+                          : scheme.primary,
                 ),
               ),
               const SizedBox(height: 8),
               Row(
                 children: [
                   Text(
-                    task.status == TransferStatus.paused
-                        ? s.t('متوقف مؤقتاً', 'Paused')
-                        : '${(task.speedBytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s',
-                    style: const TextStyle(
+                    switch (task.status) {
+                      TransferStatus.paused => s.t('متوقف مؤقتاً', 'Paused'),
+                      TransferStatus.failed => s.t('فشل النقل', 'Failed'),
+                      TransferStatus.floodWait => s.t('انتظار FloodWait', 'FloodWait'),
+                      TransferStatus.queued => s.t('في قائمة الانتظار', 'Queued'),
+                      TransferStatus.active => task.speedBytesPerSec > 0
+                          ? '${(task.speedBytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s'
+                          : s.t('جاري التشفير / الرفع...', 'Encrypting / Uploading...'),
+                      TransferStatus.completed => s.t('مكتمل', 'Completed'),
+                    },
+                    style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
+                      color: task.status == TransferStatus.failed
+                          ? AppColors.danger
+                          : null,
                     ),
                   ),
                   const Spacer(),
                   Text(
-                    task.status == TransferStatus.paused
-                        ? '$pct%'
-                        : '$pct% • ${s.t("متبقي", "ETA")} ${formatEta(task.etaSeconds, s.isAr)}',
+                    task.status == TransferStatus.active && task.etaSeconds > 0
+                        ? '$pct% • ${s.t("متبقي", "ETA")} ${formatEta(task.etaSeconds, s.isAr)}'
+                        : '$pct%',
                     style: TextStyle(
                       fontSize: 12,
                       color: scheme.onSurface.withValues(alpha: 0.7),
@@ -248,6 +272,17 @@ class _TransferCard extends ConsumerWidget {
                   ),
                 ],
               ),
+              if (task.errorMessage != null && task.errorMessage!.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  task.errorMessage!,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.danger,
+                    height: 1.35,
+                  ),
+                ),
+              ],
             ],
           ],
         ),

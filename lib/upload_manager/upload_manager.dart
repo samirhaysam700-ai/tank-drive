@@ -47,10 +47,12 @@ class UploadManagerService {
   final StorageIndexService indexService;
   final AesEncryptionService aes;
   final ChunkEngine chunkEngine;
+  final void Function()? onIndexChanged;
 
   final _uuid = const Uuid();
   final _tasks = <String, TransferTask>{};
   final _uploadQueue = <_QueuedUploadJob>[];
+  final _jobsById = <String, _QueuedUploadJob>{};
   final _tasksController = StreamController<List<TransferTask>>.broadcast();
 
   StreamSubscription<List<ConnectivityResult>>? _connSub;
@@ -62,6 +64,7 @@ class UploadManagerService {
     required this.indexService,
     AesEncryptionService? aes,
     ChunkEngine? chunkEngine,
+    this.onIndexChanged,
   })  : aes = aes ?? AesEncryptionService(),
         chunkEngine = chunkEngine ?? ChunkEngine() {
     _connSub = Connectivity().onConnectivityChanged.listen((results) {
@@ -114,19 +117,19 @@ class UploadManagerService {
     );
     _emitTasks();
 
-    _uploadQueue.add(
-      _QueuedUploadJob(
-        taskId: taskId,
-        chatId: chatId,
-        topicId: topicId,
-        folderName: folderName,
-        localPath: localPath,
-        encrypt: encrypt,
-        encryptionPassphrase: encryptionPassphrase,
-        maxChunkBytes: maxChunk,
-        tags: tags,
-      ),
+    final job = _QueuedUploadJob(
+      taskId: taskId,
+      chatId: chatId,
+      topicId: topicId,
+      folderName: folderName,
+      localPath: localPath,
+      encrypt: encrypt,
+      encryptionPassphrase: encryptionPassphrase,
+      maxChunkBytes: maxChunk,
+      tags: tags,
     );
+    _jobsById[taskId] = job;
+    _uploadQueue.add(job);
 
     unawaited(_drainUploadQueue());
     return taskId;
@@ -160,14 +163,15 @@ class UploadManagerService {
     if (task == null || job.cancelled) return;
 
     final startTime = DateTime.now();
-    _updateTask(job.taskId, status: TransferStatus.active);
-
-    await ForegroundTransferService.startIfNeeded(
-      title: 'Tank Drive — جاري الرفع',
-      body: task.fileName,
-    );
+    _updateTask(job.taskId, status: TransferStatus.active, errorMessage: '');
+    File? tempEncryptedFile;
 
     try {
+      await ForegroundTransferService.startIfNeeded(
+        title: 'Tank Drive — جاري الرفع',
+        body: task.fileName,
+      );
+
       final tempDir = await getTemporaryDirectory();
       File workingFile = File(job.localPath);
       final origSize = await workingFile.length();
@@ -176,10 +180,10 @@ class UploadManagerService {
       // 1. Optional client-side AES-256 encryption before uploading to Telegram
       if (job.encrypt) {
         final pass = job.encryptionPassphrase ?? '';
-        final encOut = File(p.join(tempDir.path, 'enc_${job.taskId}.tdk'));
+        tempEncryptedFile = File(p.join(tempDir.path, 'enc_${job.taskId}.tdk'));
         workingFile = await aes.encryptFile(
           input: workingFile,
-          output: encOut,
+          output: tempEncryptedFile,
           passphrase: pass,
         );
       }
@@ -309,6 +313,8 @@ class UploadManagerService {
         transferredBytes: origSize,
         etaSeconds: 0,
       );
+      _jobsById.remove(job.taskId);
+      onIndexChanged?.call();
     } on TankException catch (e) {
       _updateTask(
         job.taskId,
@@ -326,6 +332,12 @@ class UploadManagerService {
         status: TransferStatus.failed,
         errorMessage: e.toString(),
       );
+    } finally {
+      if (tempEncryptedFile != null && await tempEncryptedFile.exists()) {
+        try {
+          await tempEncryptedFile.delete();
+        } catch (_) {}
+      }
     }
   }
 
@@ -414,10 +426,15 @@ class UploadManagerService {
   }
 
   void resumeTask(String taskId) {
-    for (final j in _uploadQueue) {
-      if (j.taskId == taskId) j.paused = false;
+    final existing = _jobsById[taskId];
+    if (existing != null) {
+      existing.paused = false;
+      existing.cancelled = false;
+      if (!_uploadQueue.any((j) => j.taskId == taskId)) {
+        _uploadQueue.add(existing);
+      }
     }
-    _updateTask(taskId, status: TransferStatus.queued);
+    _updateTask(taskId, status: TransferStatus.queued, errorMessage: '');
     unawaited(_drainUploadQueue());
   }
 
@@ -426,6 +443,7 @@ class UploadManagerService {
       if (j.taskId == taskId) j.cancelled = true;
     }
     _uploadQueue.removeWhere((j) => j.taskId == taskId);
+    _jobsById.remove(taskId);
     _tasks.remove(taskId);
     _emitTasks();
   }

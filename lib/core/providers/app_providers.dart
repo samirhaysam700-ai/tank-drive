@@ -44,6 +44,10 @@ final uploadManagerProvider = Provider<UploadManagerService>((ref) {
   final svc = UploadManagerService(
     telegram: ref.watch(telegramServiceProvider),
     indexService: ref.watch(storageIndexProvider),
+    onIndexChanged: () {
+      ref.read(foldersProvider.notifier).reloadFromDb();
+      ref.read(filesProvider.notifier).reloadFromDb();
+    },
   );
   ref.onDispose(svc.dispose);
   return svc;

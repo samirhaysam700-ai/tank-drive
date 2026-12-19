@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
@@ -112,10 +113,20 @@ class AesEncryptionService {
     required File output,
     required String passphrase,
   }) async {
-    final plain = await input.readAsBytes();
-    final encrypted = await encryptBytes(plaintext: plain, passphrase: passphrase);
-    await output.parent.create(recursive: true);
-    return output.writeAsBytes(encrypted, flush: true);
+    final inPath = input.path;
+    final outPath = output.path;
+    await Isolate.run(() async {
+      final service = AesEncryptionService();
+      final plain = await File(inPath).readAsBytes();
+      final encrypted = await service.encryptBytes(
+        plaintext: plain,
+        passphrase: passphrase,
+      );
+      final outFile = File(outPath);
+      await outFile.parent.create(recursive: true);
+      await outFile.writeAsBytes(encrypted, flush: true);
+    });
+    return File(outPath);
   }
 
   Future<File> decryptFile({
@@ -123,9 +134,19 @@ class AesEncryptionService {
     required File output,
     required String passphrase,
   }) async {
-    final raw = await input.readAsBytes();
-    final plain = await decryptBytes(envelope: raw, passphrase: passphrase);
-    await output.parent.create(recursive: true);
-    return output.writeAsBytes(plain, flush: true);
+    final inPath = input.path;
+    final outPath = output.path;
+    await Isolate.run(() async {
+      final service = AesEncryptionService();
+      final raw = await File(inPath).readAsBytes();
+      final plain = await service.decryptBytes(
+        envelope: raw,
+        passphrase: passphrase,
+      );
+      final outFile = File(outPath);
+      await outFile.parent.create(recursive: true);
+      await outFile.writeAsBytes(plain, flush: true);
+    });
+    return File(outPath);
   }
 }
