@@ -219,8 +219,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     } on TankException catch (e) {
       if (!mounted) return;
       setState(() {
+        _loading = false;
         _stage = _LoginStage.phone;
         _errorText = e.localizedMessage(isAr: ref.read(stringsProvider).isAr);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _stage = _LoginStage.phone;
+        _errorText = e.toString();
       });
     }
   }

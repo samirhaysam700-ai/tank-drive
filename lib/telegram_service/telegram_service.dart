@@ -268,7 +268,7 @@ class TdlibTelegramService implements TelegramService {
             'system_language_code': 'ar',
             'device_model': 'Android',
             'system_version': 'Android',
-            'application_version': '1.0.11',
+            'application_version': '1.0',
           }));
       _paramsApplied = true;
     } on TankException catch (e) {
@@ -461,7 +461,7 @@ class TdlibTelegramService implements TelegramService {
       return chatId;
     }
 
-    // 1. Check cached vault chat ID and verify it still exists & belongs to this user
+    // 1. Check cached vault chat ID and verify it still exists & is not a channel
     final cachedId = await _credentials.readVaultChatId();
     if (cachedId != null) {
       try {
@@ -469,16 +469,27 @@ class TdlibTelegramService implements TelegramService {
               '@type': 'getChat',
               'chat_id': cachedId,
             }));
-        if ((chat['title'] as String?) == defaultVaultGroupName) {
-          await _ensureForumEnabled(chat);
-          return cachedId;
+        final type = chat['type'] as Map<String, dynamic>?;
+        final sgId = (type?['supergroup_id'] as num?)?.toInt();
+        if ((chat['title'] as String?) == defaultVaultGroupName &&
+            type?['@type'] == 'chatTypeSupergroup' &&
+            sgId != null) {
+          final sg = await _floodGuard.run(() => _client.send({
+                '@type': 'getSupergroup',
+                'supergroup_id': sgId,
+              }));
+          if ((sg['is_channel'] as bool?) != true &&
+              (sg['is_broadcast_group'] as bool?) != true) {
+            await _ensureForumEnabled(chat);
+            return cachedId;
+          }
         }
       } catch (_) {
         // Fallback to scanning chats
       }
     }
 
-    // 2. Scan existing chats for a private supergroup named "Tank Drive"
+    // 2. Scan existing chats for a private non-channel supergroup named "Tank Drive"
     try {
       await _floodGuard.run(() => _client.send({
             '@type': 'loadChats',
@@ -513,7 +524,12 @@ class TdlibTelegramService implements TelegramService {
               }));
           final statusType = (sg['status'] as Map<String, dynamic>?)?['@type'];
           final memberCount = (sg['member_count'] as num?)?.toInt() ?? 0;
-          if (statusType == 'chatMemberStatusCreator' && memberCount <= 1) {
+          final isChannel = (sg['is_channel'] as bool?) == true;
+          final isBroadcast = (sg['is_broadcast_group'] as bool?) == true;
+          if (!isChannel &&
+              !isBroadcast &&
+              statusType == 'chatMemberStatusCreator' &&
+              memberCount <= 1) {
             await _ensureForumEnabled(chat);
             await _credentials.saveVaultChatId(cid);
             await _credentials.saveStorageTarget('tank_drive_group');
@@ -541,62 +557,91 @@ class TdlibTelegramService implements TelegramService {
 
   Future<void> _ensureForumEnabled(Map<String, dynamic> chat) async {
     final type = chat['type'] as Map<String, dynamic>?;
+    if (type?['@type'] != 'chatTypeSupergroup') return;
     final sgId = (type?['supergroup_id'] as num?)?.toInt();
     if (sgId == null) return;
-    final sg = await _floodGuard.run(() => _client.send({
-          '@type': 'getSupergroup',
-          'supergroup_id': sgId,
-        }));
-    if ((sg['is_forum'] as bool?) != true) {
-      await _floodGuard.run(() => _client.send({
-            '@type': 'toggleSupergroupIsForum',
+    try {
+      final sg = await _floodGuard.run(() => _client.send({
+            '@type': 'getSupergroup',
             'supergroup_id': sgId,
-            'is_forum': true,
           }));
+      if ((sg['is_channel'] as bool?) == true ||
+          (sg['is_broadcast_group'] as bool?) == true) {
+        return;
+      }
+      if ((sg['is_forum'] as bool?) != true) {
+        await _floodGuard.run(() => _client.send({
+              '@type': 'toggleSupergroupIsForum',
+              'supergroup_id': sgId,
+              'is_forum': true,
+              'has_forum_tabs': false,
+              'has_forum_sidebar': false,
+            }));
+      }
+    } catch (_) {
+      // Never block vault entry if Telegram temporarily disallows toggling forum mode.
     }
   }
 
   @override
   Future<List<TelegramTopicInfo>> listForumTopics(int chatId) async {
-    final res = await _floodGuard.run(() => _client.send({
-          '@type': 'getForumTopics',
-          'chat_id': chatId,
-          'query': '',
-          'offset_date': 0,
-          'offset_message_id': 0,
-          'offset_message_thread_id': 0,
-          'limit': 100,
-        }));
-    final rawTopics = (res['topics'] as List?) ?? const [];
-    return rawTopics.map((item) {
-      final info = (item as Map<String, dynamic>)['info'] as Map<String, dynamic>;
-      final icon = info['icon'] as Map<String, dynamic>?;
-      return TelegramTopicInfo(
-        topicId: (info['message_thread_id'] as num).toInt(),
-        title: (info['name'] as String?) ?? 'General',
-        iconColor: (icon?['color'] as num?)?.toInt() ?? 0x6FB9F0,
-      );
-    }).toList();
+    try {
+      final res = await _floodGuard.run(() => _client.send({
+            '@type': 'getForumTopics',
+            'chat_id': chatId,
+            'query': '',
+            'icon_custom_emoji_id': '0',
+            'exclude_open': false,
+            'exclude_closed': false,
+            'offset_date': 0,
+            'offset_message_id': 0,
+            'offset_forum_topic_id': 0,
+            'limit': 100,
+          }));
+      final rawTopics = (res['topics'] as List?) ?? const [];
+      if (rawTopics.isEmpty) {
+        return const [
+          TelegramTopicInfo(topicId: 1, title: 'General', iconColor: 0xFFC125),
+        ];
+      }
+      return rawTopics.map((item) {
+        final info = (item as Map<String, dynamic>)['info'] as Map<String, dynamic>;
+        final icon = info['icon'] as Map<String, dynamic>?;
+        final tid = ((info['forum_topic_id'] ?? info['message_thread_id']) as num?)?.toInt() ?? 1;
+        return TelegramTopicInfo(
+          topicId: tid,
+          title: (info['name'] as String?) ?? 'General',
+          iconColor: (icon?['color'] as num?)?.toInt() ?? 0x2BB8FF,
+        );
+      }).toList();
+    } catch (_) {
+      // Saved Messages or non-forum fallback: expose single General root folder.
+      return const [
+        TelegramTopicInfo(topicId: 1, title: 'General', iconColor: 0xFFC125),
+      ];
+    }
   }
 
   @override
   Future<TelegramTopicInfo> createTopicFolder(
     int chatId,
     String title, {
-    int iconColor = 0x6FB9F0,
+    int iconColor = 0x2BB8FF,
   }) async {
     final res = await _floodGuard.run(() => _client.send({
           '@type': 'createForumTopic',
           'chat_id': chatId,
           'name': title.trim(),
+          'is_name_implicit': false,
           'icon': {
             '@type': 'forumTopicIcon',
             'color': iconColor,
             'custom_emoji_id': '0',
           },
         }));
+    final tid = ((res['forum_topic_id'] ?? res['message_thread_id']) as num?)?.toInt() ?? 1;
     return TelegramTopicInfo(
-      topicId: (res['message_thread_id'] as num).toInt(),
+      topicId: tid,
       title: (res['name'] as String?) ?? title,
       iconColor: iconColor,
     );
@@ -607,7 +652,7 @@ class TdlibTelegramService implements TelegramService {
     await _floodGuard.run(() => _client.send({
           '@type': 'editForumTopic',
           'chat_id': chatId,
-          'message_thread_id': topicId,
+          'forum_topic_id': topicId,
           'name': newTitle.trim(),
           'edit_icon_custom_emoji': false,
           'icon_custom_emoji_id': '0',
@@ -619,7 +664,7 @@ class TdlibTelegramService implements TelegramService {
     await _floodGuard.run(() => _client.send({
           '@type': 'deleteForumTopic',
           'chat_id': chatId,
-          'message_thread_id': topicId,
+          'forum_topic_id': topicId,
         }));
   }
 
@@ -630,24 +675,38 @@ class TdlibTelegramService implements TelegramService {
     required String localPath,
     required String captionJson,
   }) async {
-    return _floodGuard.run(() => _client.send({
-          '@type': 'sendMessage',
-          'chat_id': chatId,
-          'message_thread_id': topicId,
-          'input_message_content': {
-            '@type': 'inputMessageDocument',
-            'document': {
-              '@type': 'inputFileLocal',
-              'path': localPath,
-            },
-            'disable_content_type_detection': true,
-            'caption': {
-              '@type': 'formattedText',
-              'text': captionJson,
-              'entities': [],
-            },
-          },
-        }));
+    final content = {
+      '@type': 'inputMessageDocument',
+      'document': {
+        '@type': 'inputFileLocal',
+        'path': localPath,
+      },
+      'disable_content_type_detection': true,
+      'caption': {
+        '@type': 'formattedText',
+        'text': captionJson,
+        'entities': [],
+      },
+    };
+    try {
+      return await _floodGuard.run(() => _client.send({
+            '@type': 'sendMessage',
+            'chat_id': chatId,
+            if (topicId > 0)
+              'topic_id': {
+                '@type': 'messageTopicForum',
+                'forum_topic_id': topicId,
+              },
+            'input_message_content': content,
+          }));
+    } on TankException {
+      // Fallback without forum topic_id (e.g., Saved Messages or non-forum group)
+      return _floodGuard.run(() => _client.send({
+            '@type': 'sendMessage',
+            'chat_id': chatId,
+            'input_message_content': content,
+          }));
+    }
   }
 
   @override
@@ -703,19 +762,22 @@ class TdlibTelegramService implements TelegramService {
 
   @override
   Future<Map<String, dynamic>?> getPinnedMessage(int chatId) async {
-    final res = await _floodGuard.run(() => _client.send({
-          '@type': 'searchChatMessages',
-          'chat_id': chatId,
-          'query': '',
-          'from_message_id': 0,
-          'offset': 0,
-          'limit': 5,
-          'filter': {'@type': 'searchMessagesFilterPinned'},
-          'message_thread_id': 0,
-        }));
-    final messages = (res['messages'] as List?) ?? const [];
-    if (messages.isEmpty) return null;
-    return messages.first as Map<String, dynamic>;
+    try {
+      final res = await _floodGuard.run(() => _client.send({
+            '@type': 'searchChatMessages',
+            'chat_id': chatId,
+            'query': '',
+            'from_message_id': 0,
+            'offset': 0,
+            'limit': 5,
+            'filter': {'@type': 'searchMessagesFilterPinned'},
+          }));
+      final messages = (res['messages'] as List?) ?? const [];
+      if (messages.isEmpty) return null;
+      return messages.first as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
   }
 
   @override

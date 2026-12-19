@@ -44,9 +44,13 @@ class StorageIndexService {
     }
 
     // 2. Restore from pinned index backup if found
-    final pinned = await telegram.getPinnedMessage(chatId);
-    if (pinned != null) {
-      await _tryRestorePinnedSnapshot(pinned);
+    try {
+      final pinned = await telegram.getPinnedMessage(chatId);
+      if (pinned != null) {
+        await _tryRestorePinnedSnapshot(pinned);
+      }
+    } catch (_) {
+      // Skip pinned backup restore if brand-new vault or temporarily unavailable
     }
 
     // 3. Scan recent chat messages and index any missing documents
@@ -108,7 +112,8 @@ class StorageIndexService {
     final tdFileId = (docFile?['id'] as num?)?.toInt() ?? 0;
     final docSize = (docFile?['size'] as num?)?.toInt() ?? 0;
     final msgId = (msg['id'] as num).toInt();
-    final topicId = (msg['message_thread_id'] as num?)?.toInt() ?? 1;
+    final topicObj = msg['topic_id'] as Map<String, dynamic>?;
+    final topicId = ((topicObj?['forum_topic_id'] ?? msg['message_thread_id']) as num?)?.toInt() ?? 1;
     final captionText =
         ((content?['caption'] as Map<String, dynamic>?)?['text'] as String?) ?? '';
 
