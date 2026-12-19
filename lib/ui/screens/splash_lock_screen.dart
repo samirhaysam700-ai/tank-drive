@@ -154,6 +154,7 @@ class _SplashLockScreenState extends ConsumerState<SplashLockScreen> {
 
   Future<void> _onDigit(String digit) async {
     if (_pin.length >= 4) return;
+    final s = ref.read(stringsProvider);
     setState(() {
       _error = false;
       _statusMessage = null;
