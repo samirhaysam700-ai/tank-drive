@@ -249,7 +249,7 @@ class _TransferCard extends ConsumerWidget {
                       TransferStatus.queued => s.t('في قائمة الانتظار', 'Queued'),
                       TransferStatus.active => task.speedBytesPerSec > 0
                           ? '${(task.speedBytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s'
-                          : s.t('جاري التشفير / الرفع...', 'Encrypting / Uploading...'),
+                          : s.t('جاري الرفع إلى تليجرام...', 'Uploading to Telegram...'),
                       TransferStatus.completed => s.t('مكتمل', 'Completed'),
                     },
                     style: TextStyle(

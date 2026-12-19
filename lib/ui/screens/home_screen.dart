@@ -164,8 +164,8 @@ class HomeScreen extends ConsumerWidget {
                                   Text(
                                     settings.storageTarget ==
                                             StorageTarget.tankDriveGroup
-                                        ? s.t('جروب خاص: Tank Drive',
-                                            'Private Group: Tank Drive')
+                                        ? s.t('قنوات مخصّصة لكل نوع (5)',
+                                            'Dedicated Category Channels (5)')
                                         : s.t('الرسائل المحفوظة', 'Saved Messages'),
                                     style: const TextStyle(
                                         fontSize: 11.5, fontWeight: FontWeight.w700),

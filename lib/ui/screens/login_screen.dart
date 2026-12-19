@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/errors/app_errors.dart';
+import '../../core/models/drive_models.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../telegram_service/telegram_service.dart';
@@ -202,16 +203,24 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     try {
       final account = await tg.getCurrentUser();
       ref.read(settingsProvider.notifier).updateAccount(account);
+      await ref.read(secureStoreProvider).saveSessionReady(true);
 
-      final chatId = await tg.ensureVaultChat(
+      final catChats = await tg.ensureCategoryChannels(
         target: settings.storageTarget == StorageTarget.tankDriveGroup
             ? VaultStorageTarget.tankDriveGroup
             : VaultStorageTarget.savedMessages,
       );
-      ref.read(activeVaultChatIdProvider.notifier).state = chatId;
+      ref.read(activeCategoryChatIdsProvider.notifier).state = catChats;
+      final primaryChatId = catChats[FileCategory.docs] ??
+          (catChats.isNotEmpty ? catChats.values.first : null);
+      ref.read(activeVaultChatIdProvider.notifier).state = primaryChatId;
 
-      await index.syncFromTelegram(chatId);
-      await index.purgeExpiredTrash(chatId);
+      if (catChats.isNotEmpty) {
+        await index.syncFromCategoryChannels(catChats);
+      }
+      if (primaryChatId != null) {
+        await index.purgeExpiredTrash(primaryChatId);
+      }
       await ref.read(foldersProvider.notifier).reloadFromDb();
       await ref.read(filesProvider.notifier).reloadFromDb();
 

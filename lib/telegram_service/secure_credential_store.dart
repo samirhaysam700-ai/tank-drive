@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../core/models/drive_models.dart';
 
 class ApiCredentials {
   final int apiId;
@@ -34,6 +35,8 @@ class SecureCredentialStore {
   static const _kApiHash = 'tank_api_hash';
   static const _kTdlibDbKey = 'tank_tdlib_db_key';
   static const _kVaultChatId = 'tank_vault_chat_id';
+  static const _kCategoryChatPrefix = 'tank_cat_chat_';
+  static const _kSessionReady = 'tank_session_ready';
   static const _kStorageTarget = 'tank_storage_target';
   static const _kPinHash = 'tank_app_pin_hash';
   static const _kPinSalt = 'tank_app_pin_salt';
@@ -85,6 +88,35 @@ class SecureCredentialStore {
     final v = await _storage.read(key: _kVaultChatId);
     return int.tryParse(v ?? '');
   }
+
+  Future<void> saveCategoryChatId(FileCategory category, int chatId) =>
+      _storage.write(key: '$_kCategoryChatPrefix${category.name}', value: chatId.toString());
+
+  Future<int?> readCategoryChatId(FileCategory category) async {
+    final v = await _storage.read(key: '$_kCategoryChatPrefix${category.name}');
+    return int.tryParse(v ?? '');
+  }
+
+  Future<Map<FileCategory, int>> readAllCategoryChatIds() async {
+    final map = <FileCategory, int>{};
+    for (final cat in FileCategory.values) {
+      final id = await readCategoryChatId(cat);
+      if (id != null && id != 0) map[cat] = id;
+    }
+    return map;
+  }
+
+  Future<void> saveAllCategoryChatIds(Map<FileCategory, int> chatIds) async {
+    for (final entry in chatIds.entries) {
+      await saveCategoryChatId(entry.key, entry.value);
+    }
+  }
+
+  Future<void> saveSessionReady(bool ready) =>
+      _storage.write(key: _kSessionReady, value: ready ? '1' : '0');
+
+  Future<bool> readSessionReady() async =>
+      (await _storage.read(key: _kSessionReady)) == '1';
 
   Future<void> saveStorageTarget(String target) =>
       _storage.write(key: _kStorageTarget, value: target);

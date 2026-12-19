@@ -137,4 +137,39 @@ void main() {
       expect(ex.localizedMessage(isAr: true), contains('غير متزامنة'));
     });
   });
+
+  group('Per-category Telegram channels', () {
+    test('defines unique clearly labeled Arabic channel titles for all 5 types', () {
+      final titles = FileCategory.values.map((c) => c.channelTitle).toList();
+      expect(titles.length, 5);
+      expect(titles.toSet().length, 5);
+      for (final cat in FileCategory.values) {
+        expect(cat.channelTitle, startsWith('Tank Drive - '));
+        expect(cat.channelDescription, isNotEmpty);
+      }
+      expect(FileCategory.photos.channelTitle, contains('الصور'));
+      expect(FileCategory.videos.channelTitle, contains('الفيديو'));
+      expect(FileCategory.audio.channelTitle, contains('الصوت'));
+      expect(FileCategory.docs.channelTitle, contains('المستندات'));
+      expect(FileCategory.other.channelTitle, contains('أخرى'));
+    });
+
+    test('preserves chatId through DriveFile copyWith', () {
+      final file = DriveFile(
+        id: 'msg_-100123_55',
+        messageId: 55,
+        chatId: -100123,
+        topicId: 1,
+        folderName: FileCategory.videos.channelTitle,
+        name: 'clip.mp4',
+        extension: 'MP4',
+        category: FileCategory.videos,
+        sizeBytes: 1024,
+        uploadedAt: DateTime.fromMillisecondsSinceEpoch(1766000000000),
+      );
+      expect(file.chatId, -100123);
+      expect(file.copyWith(name: 'renamed.mp4').chatId, -100123);
+      expect(file.copyWith(chatId: -100456).chatId, -100456);
+    });
+  });
 }

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/providers/app_providers.dart';
+import '../../storage_index/file_metadata_codec.dart';
+import '../../telegram_service/telegram_service.dart';
 import '../widgets/common_widgets.dart';
 import 'categories_screen.dart';
 import 'folder_browser_screen.dart';
@@ -28,8 +30,36 @@ class _MainShellScreenState extends ConsumerState<MainShellScreen> {
     );
     if (result == null || result.files.isEmpty) return;
 
-    final chatId = ref.read(activeVaultChatIdProvider);
-    if (chatId == null) {
+    final settings = ref.read(settingsProvider);
+    var catChats = ref.read(activeCategoryChatIdsProvider);
+    if (catChats.length < FileCategory.values.length) {
+      // Channels may still be initializing in background right after instant launch.
+      final tg = ref.read(telegramServiceProvider);
+      if (tg.currentAuthState == TelegramAuthState.ready) {
+        try {
+          catChats = await tg.ensureCategoryChannels(
+            target: settings.storageTarget == StorageTarget.tankDriveGroup
+                ? VaultStorageTarget.tankDriveGroup
+                : VaultStorageTarget.savedMessages,
+          );
+          if (catChats.isNotEmpty) {
+            ref.read(activeCategoryChatIdsProvider.notifier).state = catChats;
+            ref.read(activeVaultChatIdProvider.notifier).state =
+                catChats[FileCategory.docs] ?? catChats.values.first;
+          }
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(s.t('تعذّر تجهيز قنوات تليجرام: $e', 'Failed to prepare Telegram channels: $e'))),
+            );
+          }
+          return;
+        }
+      }
+    }
+
+    final fallbackChatId = ref.read(activeVaultChatIdProvider);
+    if (catChats.isEmpty && fallbackChatId == null) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -42,23 +72,37 @@ class _MainShellScreenState extends ConsumerState<MainShellScreen> {
       return;
     }
 
-    final settings = ref.read(settingsProvider);
     final manager = ref.read(uploadManagerProvider);
+    int queued = 0;
     for (final picked in result.files) {
       final path = picked.path;
-      if (path == null) continue;
-      await manager.enqueueUpload(
-        chatId: chatId,
-        topicId: 1,
-        folderName: 'General',
-        localPath: path,
-        encrypt: false,
-        encryptionPassphrase: null,
-        isPremiumAccount: settings.isPremiumTelegram,
-      );
+      if (path == null || path.isEmpty) continue;
+      final ext = FileCaptionMetadata.extractExtension(picked.name);
+      final category = FileCaptionMetadata.detectCategoryFromExtension(ext);
+      final targetChatId = catChats[category] ?? fallbackChatId;
+      if (targetChatId == null || targetChatId == 0) continue;
+
+      try {
+        await manager.enqueueUpload(
+          chatId: targetChatId,
+          topicId: 1,
+          folderName: category.channelTitle,
+          localPath: path,
+          encrypt: false,
+          encryptionPassphrase: null,
+          isPremiumAccount: settings.isPremiumTelegram,
+        );
+        queued++;
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(s.t('تعذّر قراءة الملف (${picked.name}): $e', 'Could not read (${picked.name}): $e'))),
+          );
+        }
+      }
     }
 
-    if (mounted) {
+    if (queued > 0 && mounted) {
       setState(() => _index = 3); // Switch to Transfers tab
     }
   }

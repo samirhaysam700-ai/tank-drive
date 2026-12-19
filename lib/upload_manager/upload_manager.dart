@@ -26,6 +26,7 @@ class _QueuedUploadJob {
   final List<String> tags;
   bool paused = false;
   bool cancelled = false;
+  int activeTdFileId = 0;
 
   _QueuedUploadJob({
     required this.taskId,
@@ -57,6 +58,7 @@ class UploadManagerService {
 
   StreamSubscription<List<ConnectivityResult>>? _connSub;
   StreamSubscription<TelegramFileProgressEvent>? _progressSub;
+  final _activeJobsByTdFileId = <int, (_QueuedUploadJob, int, int, DateTime)>{};
   bool _processing = false;
 
   UploadManagerService({
@@ -72,6 +74,40 @@ class UploadManagerService {
         _retryFailedOnReconnect();
       }
     });
+    _progressSub = telegram.fileProgressStream.listen(_handleFileProgress);
+  }
+
+  void _handleFileProgress(TelegramFileProgressEvent event) {
+    final active = _activeJobsByTdFileId[event.tdFileId];
+    if (active == null) return;
+    final (job, bytesBeforeChunk, totalOrigSize, startTime) = active;
+    if (job.cancelled) return;
+
+    final totalDone = (bytesBeforeChunk + event.uploadedSize).clamp(0, totalOrigSize);
+    final elapsedSec =
+        DateTime.now().difference(startTime).inMilliseconds / 1000.0;
+    final speed = elapsedSec > 0 ? totalDone / elapsedSec : 0.0;
+    final remainingBytes = (totalOrigSize - totalDone).clamp(0, totalOrigSize);
+    final eta = speed > 0 ? (remainingBytes / speed).round() : 0;
+
+    _updateTask(
+      job.taskId,
+      transferredBytes: totalDone,
+      speedBytesPerSec: speed,
+      etaSeconds: eta,
+    );
+
+    final pct = totalOrigSize > 0
+        ? ((totalDone / totalOrigSize) * 100).round().clamp(0, 100)
+        : 0;
+    final task = _tasks[job.taskId];
+    if (task != null) {
+      unawaited(ForegroundTransferService.updateProgress(
+        title: 'Tank Drive — رفع ($pct%)',
+        body: '${task.fileName} • ${(speed / (1024 * 1024)).toStringAsFixed(1)} MB/s',
+        progressPercent: pct,
+      ));
+    }
   }
 
   Stream<List<TransferTask>> get tasksStream => _tasksController.stream;
@@ -89,10 +125,19 @@ class UploadManagerService {
   }) async {
     final file = File(localPath);
     if (!await file.exists()) {
-      throw const TankException(TankErrorCode.fileTooLarge);
+      throw const TankException(
+        TankErrorCode.fileTooLarge,
+        technicalDetail: 'Selected file does not exist on disk',
+      );
     }
 
     final sizeBytes = await file.length();
+    if (sizeBytes <= 0) {
+      throw const TankException(
+        TankErrorCode.fileTooLarge,
+        technicalDetail: 'Selected file is empty (0 bytes)',
+      );
+    }
     final name = p.basename(localPath);
     final ext = FileCaptionMetadata.extractExtension(name);
     final category = FileCaptionMetadata.detectCategoryFromExtension(ext);
@@ -205,17 +250,44 @@ class UploadManagerService {
             ? '$origName (جزء ${chunk.index + 1}/${chunk.totalChunks})'
             : origName;
 
-        final sent = await telegram.sendDocument(
-          chatId: job.chatId,
-          topicId: job.topicId,
-          localPath: chunk.localPath,
-          captionJson: cleanCaption,
-        );
+        int assignedFileId = 0;
+        Map<String, dynamic> sent;
+        try {
+          sent = await telegram.sendDocument(
+            chatId: job.chatId,
+            topicId: job.topicId,
+            localPath: chunk.localPath,
+            captionJson: cleanCaption,
+            waitForSendComplete: true,
+            onTdFileIdAssigned: (fid) {
+              assignedFileId = fid;
+              job.activeTdFileId = fid;
+              _activeJobsByTdFileId[fid] = (job, bytesDoneBeforeChunk, origSize, startTime);
+            },
+          );
+        } finally {
+          if (assignedFileId != 0) {
+            _activeJobsByTdFileId.remove(assignedFileId);
+          }
+          job.activeTdFileId = 0;
+        }
+
+        if (job.cancelled) return;
 
         final msgId = (sent['id'] as num?)?.toInt() ?? 0;
         final content = sent['content'] as Map<String, dynamic>?;
-        final doc = content?['document'] as Map<String, dynamic>?;
-        final tdFileId = ((doc?['document'] as Map<String, dynamic>?)?['id'] as num?)?.toInt() ?? 0;
+        int tdFileId = assignedFileId;
+        final contentType = content?['@type'] as String?;
+        if (contentType == 'messageDocument') {
+          final doc = content?['document'] as Map<String, dynamic>?;
+          tdFileId = ((doc?['document'] as Map<String, dynamic>?)?['id'] as num?)?.toInt() ?? tdFileId;
+        } else if (contentType == 'messageVideo') {
+          final video = content?['video'] as Map<String, dynamic>?;
+          tdFileId = ((video?['video'] as Map<String, dynamic>?)?['id'] as num?)?.toInt() ?? tdFileId;
+        } else if (contentType == 'messageAudio') {
+          final audio = content?['audio'] as Map<String, dynamic>?;
+          tdFileId = ((audio?['audio'] as Map<String, dynamic>?)?['id'] as num?)?.toInt() ?? tdFileId;
+        }
 
         if (chunk.index == 0) {
           primaryMsgId = msgId;
@@ -260,12 +332,15 @@ class UploadManagerService {
         );
       }
 
-      // 3. Upsert into SQLite local index (save localPath for instant in-app thumbnail & preview!)
-      final fileId = chunks.length > 1 ? chunks.first.groupId : 'msg_$primaryMsgId';
+      // 3. Upsert into SQLite local index (save chatId & localPath for instant preview & exact delete!)
+      final fileId = chunks.length > 1
+          ? chunks.first.groupId
+          : 'msg_${job.chatId}_$primaryMsgId';
       await indexService.db.upsertFile(
         DriveFile(
           id: fileId,
           messageId: primaryMsgId,
+          chatId: job.chatId,
           tdFileId: primaryTdFileId,
           localPath: chunks.length == 1 ? job.localPath : null,
           topicId: job.topicId,
@@ -427,6 +502,14 @@ class UploadManagerService {
   }
 
   void cancelTask(String taskId) {
+    final activeJob = _jobsById[taskId];
+    if (activeJob != null) {
+      activeJob.cancelled = true;
+      if (activeJob.activeTdFileId != 0) {
+        unawaited(telegram.cancelUpload(activeJob.activeTdFileId));
+        _activeJobsByTdFileId.remove(activeJob.activeTdFileId);
+      }
+    }
     for (final j in _uploadQueue) {
       if (j.taskId == taskId) j.cancelled = true;
     }

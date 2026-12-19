@@ -62,6 +62,7 @@ final floodWaitSecondsProvider = StreamProvider<int>((ref) {
 });
 
 final activeVaultChatIdProvider = StateProvider<int?>((ref) => null);
+final activeCategoryChatIdsProvider = StateProvider<Map<FileCategory, int>>((ref) => const {});
 
 // --- App Settings State ---
 
@@ -137,8 +138,15 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
     try {
       final lockOn = await _store.readAppLockEnabled();
       final bioOn = await _store.readBiometricEnabled();
+      final targetStr = await _store.readStorageTarget();
       if (mounted) {
-        state = state.copyWith(appLockEnabled: lockOn, biometricEnabled: bioOn);
+        state = state.copyWith(
+          appLockEnabled: lockOn,
+          biometricEnabled: bioOn,
+          storageTarget: targetStr == 'saved_messages'
+              ? StorageTarget.savedMessages
+              : StorageTarget.tankDriveGroup,
+        );
       }
     } catch (_) {}
   }
@@ -241,12 +249,16 @@ class FoldersNotifier extends StateNotifier<List<DriveFolder>> {
         (state.map((f) => f.topicId).fold(1, (a, b) => a > b ? a : b)) + 1;
 
     if (chatId != null && _tg.currentAuthState == TelegramAuthState.ready) {
-      final created = await _tg.createTopicFolder(
-        chatId,
-        name,
-        iconColor: color.toARGB32() & 0x00FFFFFF,
-      );
-      topicId = created.topicId;
+      try {
+        final created = await _tg.createTopicFolder(
+          chatId,
+          name,
+          iconColor: color.toARGB32() & 0x00FFFFFF,
+        );
+        topicId = created.topicId;
+      } catch (_) {
+        // Dedicated broadcast channels don't support forum topics; keep virtual folder locally.
+      }
     }
 
     final folder = DriveFolder(
@@ -264,7 +276,9 @@ class FoldersNotifier extends StateNotifier<List<DriveFolder>> {
   Future<void> renameFolder(int topicId, String newName) async {
     final chatId = _ref.read(activeVaultChatIdProvider);
     if (chatId != null && _tg.currentAuthState == TelegramAuthState.ready) {
-      await _tg.renameTopicFolder(chatId, topicId, newName);
+      try {
+        await _tg.renameTopicFolder(chatId, topicId, newName);
+      } catch (_) {}
     }
     state = [
       for (final f in state)
@@ -277,7 +291,9 @@ class FoldersNotifier extends StateNotifier<List<DriveFolder>> {
   Future<void> deleteFolder(int topicId) async {
     final chatId = _ref.read(activeVaultChatIdProvider);
     if (chatId != null && _tg.currentAuthState == TelegramAuthState.ready) {
-      await _tg.deleteTopicFolder(chatId, topicId);
+      try {
+        await _tg.deleteTopicFolder(chatId, topicId);
+      } catch (_) {}
     }
     await _db.deleteFolder(topicId);
     state = state.where((f) => f.topicId != topicId || f.isGeneral).toList();

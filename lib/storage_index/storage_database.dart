@@ -40,7 +40,7 @@ class IndexedChunkRecord {
 /// Fast local SQLite database indexing all Tank Drive folders (Topics), files, chunks, favorites, and 30-day Trash.
 class StorageDatabase {
   static const _dbName = 'tank_drive_index.db';
-  static const _dbVersion = 2;
+  static const _dbVersion = 3;
 
   Database? _db;
 
@@ -63,6 +63,11 @@ class StorageDatabase {
         await db.execute('ALTER TABLE files ADD COLUMN local_path TEXT');
       } catch (_) {}
     }
+    if (oldVersion < 3) {
+      try {
+        await db.execute('ALTER TABLE files ADD COLUMN chat_id INTEGER NOT NULL DEFAULT 0');
+      } catch (_) {}
+    }
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -82,6 +87,7 @@ class StorageDatabase {
       CREATE TABLE files (
         id TEXT PRIMARY KEY,
         message_id INTEGER NOT NULL,
+        chat_id INTEGER NOT NULL DEFAULT 0,
         td_file_id INTEGER NOT NULL DEFAULT 0,
         local_path TEXT,
         topic_id INTEGER NOT NULL,
@@ -218,6 +224,7 @@ class StorageDatabase {
       {
         'id': file.id,
         'message_id': file.messageId,
+        'chat_id': file.chatId,
         'td_file_id': resolvedTdFileId,
         'local_path': resolvedLocalPath,
         'topic_id': file.topicId,
@@ -369,6 +376,18 @@ class StorageDatabase {
     );
   }
 
+  Future<int> getFileChatId(String fileId) async {
+    final db = await database;
+    final rows = await db.query(
+      'files',
+      columns: ['chat_id'],
+      where: 'id = ?',
+      whereArgs: [fileId],
+    );
+    if (rows.isEmpty) return 0;
+    return (rows.first['chat_id'] as num?)?.toInt() ?? 0;
+  }
+
   /// Returns all Telegram message IDs associated with a file (including multi-part chunks)
   /// and removes the file + chunk records locally.
   Future<List<int>> removeFilePermanently(String fileId) async {
@@ -485,6 +504,7 @@ class StorageDatabase {
     return DriveFile(
       id: r['id'] as String,
       messageId: (r['message_id'] as num).toInt(),
+      chatId: (r['chat_id'] as num?)?.toInt() ?? 0,
       tdFileId: (r['td_file_id'] as num?)?.toInt() ?? 0,
       localPath: r['local_path'] as String?,
       topicId: (r['topic_id'] as num).toInt(),

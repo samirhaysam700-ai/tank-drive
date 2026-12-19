@@ -47,13 +47,18 @@ class SettingsScreen extends ConsumerWidget {
 
   Future<void> _runSync(BuildContext context, WidgetRef ref, {bool exportBackup = false}) async {
     final s = ref.read(stringsProvider);
+    final catChats = ref.read(activeCategoryChatIdsProvider);
     final chatId = ref.read(activeVaultChatIdProvider);
-    if (chatId == null) return;
+    if (catChats.isEmpty && chatId == null) return;
     try {
       final index = ref.read(storageIndexProvider);
-      if (exportBackup) {
+      if (exportBackup && chatId != null) {
         await index.exportPinnedIndexBackup(chatId);
-      } else {
+      } else if (catChats.isNotEmpty) {
+        await index.syncFromCategoryChannels(catChats);
+        await ref.read(foldersProvider.notifier).reloadFromDb();
+        await ref.read(filesProvider.notifier).reloadFromDb();
+      } else if (chatId != null) {
         await index.syncFromTelegram(chatId);
         await ref.read(foldersProvider.notifier).reloadFromDb();
         await ref.read(filesProvider.notifier).reloadFromDb();
@@ -63,8 +68,8 @@ class SettingsScreen extends ConsumerWidget {
           SnackBar(
             content: Text(
               exportBackup
-                  ? s.t('تم حفظ نسخة احتياطية مثبّتة من الفهرس داخل الجروب',
-                      'Pinned index backup saved in Tank Drive group')
+                  ? s.t('تم حفظ نسخة احتياطية مثبّتة من الفهرس داخل القناة',
+                      'Pinned index backup saved in Tank Drive channel')
                   : s.t('تمت مزامنة الفهرس من تليجرام بنجاح', 'Index synced from Telegram'),
             ),
           ),
@@ -248,17 +253,21 @@ class SettingsScreen extends ConsumerWidget {
                         .saveStorageTarget('tank_drive_group');
                     final tg = ref.read(telegramServiceProvider);
                     if (tg.currentAuthState == TelegramAuthState.ready) {
-                      final cid = await tg.ensureVaultChat(
+                      final catChats = await tg.ensureCategoryChannels(
                         target: VaultStorageTarget.tankDriveGroup,
                       );
-                      ref.read(activeVaultChatIdProvider.notifier).state = cid;
+                      ref.read(activeCategoryChatIdsProvider.notifier).state = catChats;
+                      if (catChats.isNotEmpty) {
+                        ref.read(activeVaultChatIdProvider.notifier).state =
+                            catChats[FileCategory.docs] ?? catChats.values.first;
+                      }
                     }
                   },
-                  title: Text(s.t('جروب خاص "Tank Drive" (الافتراضي)',
-                      'Private Group "Tank Drive" (Default)')),
+                  title: Text(s.t('قنوات خاصة لكل نوع (الافتراضي)',
+                      'Dedicated Private Channels per Type (Default)')),
                   subtitle: Text(s.t(
-                    'يدعم المجلدات (Topics) وفهرس احتياطي مثبّت',
-                    'Supports Topic folders & pinned index backup',
+                    'الصور • الفيديو • الصوت • المستندات • أخرى (بدون تكرار)',
+                    'Tank Drive - Photos, Videos, Audio, Documents, Other',
                   )),
                 ),
                 const Divider(),
@@ -272,10 +281,14 @@ class SettingsScreen extends ConsumerWidget {
                         .saveStorageTarget('saved_messages');
                     final tg = ref.read(telegramServiceProvider);
                     if (tg.currentAuthState == TelegramAuthState.ready) {
-                      final cid = await tg.ensureVaultChat(
+                      final catChats = await tg.ensureCategoryChannels(
                         target: VaultStorageTarget.savedMessages,
                       );
-                      ref.read(activeVaultChatIdProvider.notifier).state = cid;
+                      ref.read(activeCategoryChatIdsProvider.notifier).state = catChats;
+                      if (catChats.isNotEmpty) {
+                        ref.read(activeVaultChatIdProvider.notifier).state =
+                            catChats.values.first;
+                      }
                     }
                   },
                   title: Text(s.t('الرسائل المحفوظة (Saved Messages)',
@@ -492,9 +505,12 @@ class SettingsScreen extends ConsumerWidget {
                             ),
                             onPressed: () async {
                               Navigator.pop(ctx);
+                              await ref.read(secureStoreProvider).saveSessionReady(false);
                               await ref.read(telegramServiceProvider).logoutAndWipeSession();
                               await ref.read(storageDbProvider).wipeDatabase();
                               await ref.read(thumbnailCacheProvider).clearCache();
+                              ref.read(activeCategoryChatIdsProvider.notifier).state = const {};
+                              ref.read(activeVaultChatIdProvider.notifier).state = null;
                               if (context.mounted) context.go('/onboarding');
                             },
                             child: Text(s.t('تسجيل الخروج', 'Log Out')),

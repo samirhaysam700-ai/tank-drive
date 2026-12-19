@@ -18,10 +18,53 @@ class StorageIndexService {
 
   StorageIndexService({required this.db, required this.telegram});
 
-  /// Full sync on new device or manual refresh:
-  /// 1) Sync Forum Topics -> folders table
-  /// 2) Download & restore pinned gzipped index snapshot if available
-  /// 3) Scan recent chat history messages to pick up any newer uploads
+  /// Syncs files across ALL 5 dedicated per-category Telegram channels.
+  Future<int> syncFromCategoryChannels(Map<FileCategory, int> categoryChats) async {
+    int totalIndexed = 0;
+    final seenChatIds = <int>{};
+
+    for (final entry in categoryChats.entries) {
+      final chatId = entry.value;
+      if (chatId == 0 || !seenChatIds.add(chatId)) continue;
+
+      final defaultCategory = categoryChats.values.toSet().length == 1
+          ? null // Saved Messages holds mixed categories
+          : entry.key;
+
+      int fromMessageId = 0;
+      for (int page = 0; page < 4; page++) {
+        List<Map<String, dynamic>> messages;
+        try {
+          messages = await telegram.getChatHistory(
+            chatId,
+            fromMessageId: fromMessageId,
+            limit: 50,
+          );
+        } catch (_) {
+          break;
+        }
+        if (messages.isEmpty) break;
+
+        for (final msg in messages) {
+          final indexed = await _indexMessageIfMedia(
+            msg,
+            chatId: chatId,
+            topicNames: const {1: 'General'},
+            fallbackCategory: defaultCategory,
+          );
+          if (indexed) totalIndexed++;
+        }
+
+        fromMessageId = (messages.last['id'] as num).toInt();
+        if (messages.length < 50) break;
+      }
+    }
+
+    await db.setSyncMeta('last_sync_ms', DateTime.now().millisecondsSinceEpoch.toString());
+    return totalIndexed;
+  }
+
+  /// Full sync on new device or manual refresh (legacy single chat / Saved Messages):
   Future<int> syncFromTelegram(int chatId) async {
     // 1. Sync topics
     final topics = await telegram.listForumTopics(chatId);
@@ -53,7 +96,7 @@ class StorageIndexService {
       // Skip pinned backup restore if brand-new vault or temporarily unavailable
     }
 
-    // 3. Scan recent chat messages and index any missing documents
+    // 3. Scan recent chat messages and index any missing media/documents
     int indexedCount = 0;
     int fromMessageId = 0;
     for (int page = 0; page < 10; page++) {
@@ -65,7 +108,11 @@ class StorageIndexService {
       if (messages.isEmpty) break;
 
       for (final msg in messages) {
-        final indexed = await _indexMessageIfDocument(msg, topicNameMap);
+        final indexed = await _indexMessageIfMedia(
+          msg,
+          chatId: chatId,
+          topicNames: topicNameMap,
+        );
         if (indexed) indexedCount++;
       }
 
@@ -97,21 +144,53 @@ class StorageIndexService {
     await db.importSnapshotMap(map);
   }
 
-  Future<bool> _indexMessageIfDocument(
-    Map<String, dynamic> msg,
-    Map<int, String> topicNames,
-  ) async {
+  Future<bool> _indexMessageIfMedia(
+    Map<String, dynamic> msg, {
+    required int chatId,
+    required Map<int, String> topicNames,
+    FileCategory? fallbackCategory,
+  }) async {
     final content = msg['content'] as Map<String, dynamic>?;
-    if (content?['@type'] != 'messageDocument') return false;
+    final contentType = content?['@type'] as String?;
 
-    final doc = content?['document'] as Map<String, dynamic>?;
-    final fileName = (doc?['file_name'] as String?) ?? '';
-    if (fileName == indexBackupFileName) return false;
+    Map<String, dynamic>? fileObj;
+    String fileName = '';
+    FileCategory? hintCategory = fallbackCategory;
 
-    final docFile = doc?['document'] as Map<String, dynamic>?;
-    final tdFileId = (docFile?['id'] as num?)?.toInt() ?? 0;
-    final docSize = (docFile?['size'] as num?)?.toInt() ?? 0;
-    final localMap = docFile?['local'] as Map<String, dynamic>?;
+    if (contentType == 'messageDocument') {
+      final doc = content?['document'] as Map<String, dynamic>?;
+      fileName = (doc?['file_name'] as String?) ?? '';
+      if (fileName == indexBackupFileName) return false;
+      fileObj = doc?['document'] as Map<String, dynamic>?;
+    } else if (contentType == 'messageVideo') {
+      final video = content?['video'] as Map<String, dynamic>?;
+      fileName = (video?['file_name'] as String?) ?? '';
+      fileObj = video?['video'] as Map<String, dynamic>?;
+      hintCategory = FileCategory.videos;
+    } else if (contentType == 'messageAudio') {
+      final audio = content?['audio'] as Map<String, dynamic>?;
+      fileName = (audio?['file_name'] as String?) ?? '';
+      fileObj = audio?['audio'] as Map<String, dynamic>?;
+      hintCategory = FileCategory.audio;
+    } else if (contentType == 'messagePhoto') {
+      final photo = content?['photo'] as Map<String, dynamic>?;
+      final sizes = (photo?['sizes'] as List?) ?? const [];
+      if (sizes.isEmpty) return false;
+      final largest = sizes.last as Map<String, dynamic>;
+      fileObj = largest['photo'] as Map<String, dynamic>?;
+      final msgIdTmp = (msg['id'] as num?)?.toInt() ?? 0;
+      fileName = 'photo_$msgIdTmp.jpg';
+      hintCategory = FileCategory.photos;
+    } else {
+      return false;
+    }
+
+    if (fileObj == null) return false;
+    final tdFileId = (fileObj['id'] as num?)?.toInt() ?? 0;
+    final docSize = (fileObj['size'] as num?)?.toInt() ??
+        (fileObj['expected_size'] as num?)?.toInt() ??
+        0;
+    final localMap = fileObj['local'] as Map<String, dynamic>?;
     final localPath = (localMap?['is_downloading_completed'] == true)
         ? (localMap?['path'] as String?)
         : null;
@@ -130,8 +209,12 @@ class StorageIndexService {
             ? fileName
             : (plainCaption.isNotEmpty ? plainCaption : 'file_$msgId'));
     final ext = meta?.extension ?? FileCaptionMetadata.extractExtension(resolvedName);
-    final category = meta?.category ?? FileCaptionMetadata.detectCategoryFromExtension(ext);
-    final folderName = topicNames[topicId] ?? 'General';
+    final category = meta?.category ??
+        (ext != 'FILE'
+            ? FileCaptionMetadata.detectCategoryFromExtension(ext)
+            : (hintCategory ?? FileCategory.other));
+    final folderName = topicNames[topicId] ??
+        (fallbackCategory != null ? fallbackCategory.channelTitle : 'General');
 
     if (meta != null && meta.isChunked) {
       await db.upsertChunks([
@@ -147,11 +230,12 @@ class StorageIndexService {
       if (meta.chunkIndex != 0) return true;
     }
 
-    final fileId = meta?.chunkGroupId ?? 'msg_$msgId';
+    final fileId = meta?.chunkGroupId ?? 'msg_${chatId}_$msgId';
     await db.upsertFile(
       DriveFile(
         id: fileId,
         messageId: msgId,
+        chatId: chatId,
         tdFileId: tdFileId,
         localPath: localPath,
         topicId: topicId,
@@ -203,21 +287,32 @@ class StorageIndexService {
   }
 
   /// Permanently deletes files that have been in local Trash for >= 30 days from Telegram and SQLite.
-  Future<int> purgeExpiredTrash(int chatId) async {
+  Future<int> purgeExpiredTrash(int fallbackChatId) async {
     final expiredIds = await db.getExpiredTrashIds(retentionDays: 30);
     if (expiredIds.isEmpty) return 0;
 
-    final allMsgIds = <int>[];
+    final byChat = <int, List<int>>{};
     for (final id in expiredIds) {
-      allMsgIds.addAll(await db.removeFilePermanently(id));
+      final storedChatId = await db.getFileChatId(id);
+      final targetChatId = storedChatId != 0 ? storedChatId : fallbackChatId;
+      final msgIds = await db.removeFilePermanently(id);
+      if (targetChatId != 0 && msgIds.isNotEmpty) {
+        byChat.putIfAbsent(targetChatId, () => <int>[]).addAll(msgIds);
+      }
     }
-    await telegram.deleteMessages(chatId, allMsgIds);
+    for (final entry in byChat.entries) {
+      await telegram.deleteMessages(entry.key, entry.value);
+    }
     return expiredIds.length;
   }
 
-  /// Immediately deletes a single file (and all its chunks) from Telegram & SQLite.
-  Future<void> deletePermanently(int chatId, String fileId) async {
+  /// Immediately deletes a single file (and all its chunks) from its Telegram channel & SQLite.
+  Future<void> deletePermanently(int fallbackChatId, String fileId) async {
+    final storedChatId = await db.getFileChatId(fileId);
+    final targetChatId = storedChatId != 0 ? storedChatId : fallbackChatId;
     final msgIds = await db.removeFilePermanently(fileId);
-    await telegram.deleteMessages(chatId, msgIds);
+    if (targetChatId != 0) {
+      await telegram.deleteMessages(targetChatId, msgIds);
+    }
   }
 }

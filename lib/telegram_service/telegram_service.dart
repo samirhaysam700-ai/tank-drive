@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../core/errors/app_errors.dart';
+import '../core/models/drive_models.dart';
 import 'flood_wait_guard.dart';
 import 'secure_credential_store.dart';
 import 'tdlib_ffi_client.dart';
@@ -86,22 +87,33 @@ abstract class TelegramService {
   Future<void> verifyPassword(String password);
   Future<TelegramAccountInfo> getCurrentUser();
 
-  /// Finds or creates the private owner-only "Tank Drive" supergroup with Topics enabled,
+  /// Finds or creates the private owner-only "Tank Drive" category channels,
   /// or returns the user's Saved Messages chat ID if selected in settings.
   Future<int> ensureVaultChat({required VaultStorageTarget target});
+
+  /// Finds or creates a dedicated private Telegram channel for EVERY file category
+  /// (`Tank Drive - الصور`, `Tank Drive - الفيديو`, `Tank Drive - الصوت`,
+  ///  `Tank Drive - المستندات`, `Tank Drive - أخرى`), or maps all to Saved Messages.
+  Future<Map<FileCategory, int>> ensureCategoryChannels({required VaultStorageTarget target});
 
   Future<List<TelegramTopicInfo>> listForumTopics(int chatId);
   Future<TelegramTopicInfo> createTopicFolder(int chatId, String title, {int iconColor = 0x6FB9F0});
   Future<void> renameTopicFolder(int chatId, int topicId, String newTitle);
   Future<void> deleteTopicFolder(int chatId, int topicId);
 
-  /// Sends any file strictly as an uncompressed Document with compact JSON metadata caption.
+  /// Sends any file strictly as an uncompressed Document with a clean caption.
+  /// When [waitForSendComplete] is true, waits for TDLib's `updateMessageSendSucceeded`
+  /// (or throws on `updateMessageSendFailed`) so large videos finish uploading before returning.
   Future<Map<String, dynamic>> sendDocument({
     required int chatId,
     required int topicId,
     required String localPath,
     required String captionJson,
+    bool waitForSendComplete = true,
+    void Function(int tdFileId)? onTdFileIdAssigned,
   });
+
+  Future<void> cancelUpload(int tdFileId);
 
   /// Downloads a full file or byte range (supports direct streaming preview).
   Future<String> downloadFile({
@@ -129,6 +141,7 @@ class TdlibTelegramService implements TelegramService {
 
   final _authController = StreamController<TelegramAuthState>.broadcast();
   final _fileProgressController = StreamController<TelegramFileProgressEvent>.broadcast();
+  final _pendingSends = <int, Completer<Map<String, dynamic>>>{};
 
   StreamSubscription<Map<String, dynamic>>? _updateSub;
   TelegramAuthState _authState = TelegramAuthState.uninitialized;
@@ -137,6 +150,10 @@ class TdlibTelegramService implements TelegramService {
   bool _applyingParams = false;
   bool _paramsApplied = false;
   String _lastRawAuthState = 'unknown';
+  Future<Map<FileCategory, int>>? _ensuringChannelsFuture;
+  VaultStorageTarget? _ensuringChannelsTarget;
+  final Map<FileCategory, int> _cachedCategoryChats = {};
+  final Set<int> _knownChannelChatIds = {};
 
   TdlibTelegramService({
     TdlibFfiClient? client,
@@ -224,6 +241,15 @@ class TdlibTelegramService implements TelegramService {
 
     await _updateSub?.cancel();
     _updateSub = null;
+    for (final c in _pendingSends.values) {
+      if (!c.isCompleted) {
+        c.completeError(const TankException(TankErrorCode.sessionExpired));
+      }
+    }
+    _pendingSends.clear();
+    _cachedCategoryChats.clear();
+    _knownChannelChatIds.clear();
+    await _credentials.saveSessionReady(false);
     await _client.dispose();
     _paramsApplied = false;
     _applyingParams = false;
@@ -326,9 +352,11 @@ class TdlibTelegramService implements TelegramService {
         break;
       case 'authorizationStateReady':
         _paramsApplied = true;
+        unawaited(_credentials.saveSessionReady(true));
         _emitAuth(TelegramAuthState.ready);
         break;
       case 'authorizationStateLoggingOut':
+        unawaited(_credentials.saveSessionReady(false));
         _emitAuth(TelegramAuthState.loggingOut);
         break;
       case 'authorizationStateClosed':
@@ -361,6 +389,26 @@ class TdlibTelegramService implements TelegramService {
           localPath: (local['path'] as String?) ?? '',
         ),
       );
+    } else if (type == 'updateMessageSendSucceeded') {
+      final oldId = (update['old_message_id'] as num?)?.toInt();
+      final msg = update['message'] as Map<String, dynamic>?;
+      if (oldId != null && msg != null) {
+        final completer = _pendingSends.remove(oldId);
+        if (completer != null && !completer.isCompleted) {
+          completer.complete(msg);
+        }
+      }
+    } else if (type == 'updateMessageSendFailed') {
+      final oldId = (update['old_message_id'] as num?)?.toInt();
+      final err = update['error'] as Map<String, dynamic>?;
+      if (oldId != null) {
+        final completer = _pendingSends.remove(oldId);
+        if (completer != null && !completer.isCompleted) {
+          final code = (err?['code'] as num?)?.toInt() ?? 500;
+          final msg = (err?['message'] as String?) ?? 'Message send failed';
+          completer.completeError(TankException.fromTdError(code, msg));
+        }
+      }
     }
   }
 
@@ -449,6 +497,48 @@ class TdlibTelegramService implements TelegramService {
 
   @override
   Future<int> ensureVaultChat({required VaultStorageTarget target}) async {
+    final map = await ensureCategoryChannels(target: target);
+    return map[FileCategory.docs] ?? map.values.first;
+  }
+
+  /// Determines if a TDLib error explicitly means the chat is gone/inaccessible
+  /// (as opposed to a transient network timeout or offline state).
+  bool _isPermanentChatGoneError(Object e) {
+    final raw = e is TankException ? e.technicalDetail.toUpperCase() : e.toString().toUpperCase();
+    return raw.contains('CHAT_ID_INVALID') ||
+        raw.contains('CHAT_NOT_FOUND') ||
+        raw.contains('CHANNEL_PRIVATE') ||
+        raw.contains('CHANNEL_INVALID') ||
+        raw.contains('USER_NOT_PARTICIPANT') ||
+        raw.contains('PEER_ID_INVALID');
+  }
+
+  @override
+  Future<Map<FileCategory, int>> ensureCategoryChannels({
+    required VaultStorageTarget target,
+  }) async {
+    // Coalesce concurrent callers so we NEVER create duplicate channels.
+    final inFlight = _ensuringChannelsFuture;
+    if (inFlight != null && _ensuringChannelsTarget == target) {
+      return inFlight;
+    }
+
+    final future = _ensureCategoryChannelsImpl(target);
+    _ensuringChannelsTarget = target;
+    _ensuringChannelsFuture = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_ensuringChannelsFuture, future)) {
+        _ensuringChannelsFuture = null;
+        _ensuringChannelsTarget = null;
+      }
+    }
+  }
+
+  Future<Map<FileCategory, int>> _ensureCategoryChannelsImpl(
+    VaultStorageTarget target,
+  ) async {
     if (target == VaultStorageTarget.savedMessages) {
       final me = await getCurrentUser();
       final chat = await _floodGuard.run(() => _client.send({
@@ -458,129 +548,171 @@ class TdlibTelegramService implements TelegramService {
           }));
       final chatId = (chat['id'] as num).toInt();
       await _credentials.saveStorageTarget('saved_messages');
-      return chatId;
+      return {for (final c in FileCategory.values) c: chatId};
     }
 
-    // 1. Check cached vault chat ID and verify it still exists & is not a channel
-    final cachedId = await _credentials.readVaultChatId();
-    if (cachedId != null) {
-      try {
-        final chat = await _floodGuard.run(() => _client.send({
-              '@type': 'getChat',
-              'chat_id': cachedId,
-            }));
-        final type = chat['type'] as Map<String, dynamic>?;
-        final sgId = (type?['supergroup_id'] as num?)?.toInt();
-        if ((chat['title'] as String?) == defaultVaultGroupName &&
-            type?['@type'] == 'chatTypeSupergroup' &&
-            sgId != null) {
-          final sg = await _floodGuard.run(() => _client.send({
-                '@type': 'getSupergroup',
-                'supergroup_id': sgId,
-              }));
-          if ((sg['is_channel'] as bool?) != true &&
-              (sg['is_broadcast_group'] as bool?) != true) {
-            await _ensureForumEnabled(chat);
-            return cachedId;
-          }
-        }
-      } catch (_) {
-        // Fallback to scanning chats
+    await _credentials.saveStorageTarget('tank_drive_group');
+
+    // 1. Load cached per-category channel IDs (memory -> encrypted storage)
+    final resolved = <FileCategory, int>{};
+    final stored = await _credentials.readAllCategoryChatIds();
+    for (final cat in FileCategory.values) {
+      final cid = _cachedCategoryChats[cat] ?? stored[cat];
+      if (cid != null && cid != 0) {
+        resolved[cat] = cid;
+        _knownChannelChatIds.add(cid);
       }
     }
 
-    // 2. Scan existing chats for a private non-channel supergroup named "Tank Drive"
-    try {
-      await _floodGuard.run(() => _client.send({
-            '@type': 'loadChats',
-            'chat_list': {'@type': 'chatListMain'},
-            'limit': 100,
-          }));
-    } catch (_) {
-      // loadChats returns 404 when all chats are already loaded
-    }
+    // 2. Verify each cached channel ID — KEEP it on transient/network errors!
+    final missing = <FileCategory>[];
+    bool hadNetworkFailure = false;
 
-    final chatsRes = await _floodGuard.run(() => _client.send({
-          '@type': 'getChats',
-          'chat_list': {'@type': 'chatListMain'},
-          'limit': 200,
-        }));
-    final chatIds = ((chatsRes['chat_ids'] as List?) ?? const []).cast<num>();
-
-    for (final rawId in chatIds) {
-      final cid = rawId.toInt();
-      final chat = await _floodGuard.run(() => _client.send({
-            '@type': 'getChat',
-            'chat_id': cid,
-          }));
-      final type = chat['type'] as Map<String, dynamic>?;
-      if (type?['@type'] == 'chatTypeSupergroup' &&
-          (chat['title'] as String?) == defaultVaultGroupName) {
+    for (final cat in FileCategory.values) {
+      final cid = resolved[cat];
+      if (cid == null || cid == 0) {
+        missing.add(cat);
+        continue;
+      }
+      try {
+        final chat = await _floodGuard.run(() => _client.send({
+              '@type': 'getChat',
+              'chat_id': cid,
+            }));
+        final type = chat['type'] as Map<String, dynamic>?;
         final sgId = (type?['supergroup_id'] as num?)?.toInt();
-        if (sgId != null) {
+        if (type?['@type'] == 'chatTypeSupergroup' && sgId != null) {
           final sg = await _floodGuard.run(() => _client.send({
                 '@type': 'getSupergroup',
                 'supergroup_id': sgId,
               }));
           final statusType = (sg['status'] as Map<String, dynamic>?)?['@type'];
-          final memberCount = (sg['member_count'] as num?)?.toInt() ?? 0;
-          final isChannel = (sg['is_channel'] as bool?) == true;
-          final isBroadcast = (sg['is_broadcast_group'] as bool?) == true;
-          if (!isChannel &&
-              !isBroadcast &&
-              statusType == 'chatMemberStatusCreator' &&
-              memberCount <= 1) {
-            await _ensureForumEnabled(chat);
-            await _credentials.saveVaultChatId(cid);
-            await _credentials.saveStorageTarget('tank_drive_group');
-            return cid;
+          if (statusType == 'chatMemberStatusLeft' ||
+              statusType == 'chatMemberStatusBanned') {
+            resolved.remove(cat);
+            missing.add(cat);
+          } else {
+            _knownChannelChatIds.add(cid);
+            // Keep title/description accurate silently if renamed previously
+            _cachedCategoryChats[cat] = cid;
           }
+        } else {
+          // Unexpected non-supergroup chat ID
+          resolved.remove(cat);
+          missing.add(cat);
+        }
+      } catch (e) {
+        if (_isPermanentChatGoneError(e)) {
+          resolved.remove(cat);
+          missing.add(cat);
+        } else {
+          // Network/timeout: NEVER mark missing or duplicate — trust cached ID!
+          hadNetworkFailure = true;
+          _cachedCategoryChats[cat] = cid;
         }
       }
     }
 
-    // 3. Not found — create a brand-new private owner-only Supergroup with Topics enabled
-    final created = await _floodGuard.run(() => _client.send({
-          '@type': 'createNewSupergroupChat',
-          'title': defaultVaultGroupName,
-          'is_forum': true,
-          'is_channel': false,
-          'description': 'Tank Drive — Personal Cloud Storage Vault (Private)',
-        }));
-
-    final newChatId = (created['id'] as num).toInt();
-    await _ensureForumEnabled(created);
-    await _credentials.saveVaultChatId(newChatId);
-    await _credentials.saveStorageTarget('tank_drive_group');
-    return newChatId;
-  }
-
-  Future<void> _ensureForumEnabled(Map<String, dynamic> chat) async {
-    final type = chat['type'] as Map<String, dynamic>?;
-    if (type?['@type'] != 'chatTypeSupergroup') return;
-    final sgId = (type?['supergroup_id'] as num?)?.toInt();
-    if (sgId == null) return;
-    try {
-      final sg = await _floodGuard.run(() => _client.send({
-            '@type': 'getSupergroup',
-            'supergroup_id': sgId,
-          }));
-      if ((sg['is_channel'] as bool?) == true ||
-          (sg['is_broadcast_group'] as bool?) == true) {
-        return;
+    // Fast path: all 5 channels already exist and are valid!
+    if (missing.isEmpty || hadNetworkFailure) {
+      if (resolved.isNotEmpty) {
+        await _credentials.saveVaultChatId(
+          resolved[FileCategory.docs] ?? resolved.values.first,
+        );
       }
-      if ((sg['is_forum'] as bool?) != true) {
-        await _floodGuard.run(() => _client.send({
-              '@type': 'toggleSupergroupIsForum',
-              'supergroup_id': sgId,
-              'is_forum': true,
-              'has_forum_tabs': false,
-              'has_forum_sidebar': false,
-            }));
+      return Map<FileCategory, int>.unmodifiable(resolved);
+    }
+
+    // 3. ONE single scan of existing Telegram chats to adopt any already-created category channels.
+    try {
+      await _floodGuard.run(() => _client.send({
+            '@type': 'loadChats',
+            'chat_list': {'@type': 'chatListMain'},
+            'limit': 50,
+          }));
+    } catch (_) {
+      // Returns 404 when all chats are already loaded
+    }
+
+    final existingByTitle = <String, int>{};
+    try {
+      final chatsRes = await _floodGuard.run(() => _client.send({
+            '@type': 'getChats',
+            'chat_list': {'@type': 'chatListMain'},
+            'limit': 200,
+          }));
+      final chatIds = ((chatsRes['chat_ids'] as List?) ?? const []).cast<num>();
+      final wantedTitles = missing.map((c) => c.channelTitle).toSet();
+
+      for (final rawId in chatIds) {
+        final cid = rawId.toInt();
+        try {
+          final chat = await _floodGuard.run(() => _client.send({
+                '@type': 'getChat',
+                'chat_id': cid,
+              }));
+          final type = chat['type'] as Map<String, dynamic>?;
+          if (type?['@type'] != 'chatTypeSupergroup') continue;
+          final title = ((chat['title'] as String?) ?? '').trim();
+          if (!wantedTitles.contains(title)) continue;
+
+          final sgId = (type?['supergroup_id'] as num?)?.toInt();
+          if (sgId == null) continue;
+          final sg = await _floodGuard.run(() => _client.send({
+                '@type': 'getSupergroup',
+                'supergroup_id': sgId,
+              }));
+          final statusType = (sg['status'] as Map<String, dynamic>?)?['@type'];
+          if (statusType == 'chatMemberStatusCreator') {
+            existingByTitle[title] = cid;
+          }
+        } catch (_) {
+          // Skip individual chat lookup failures cleanly
+        }
       }
     } catch (_) {
-      // Never block vault entry if Telegram temporarily disallows toggling forum mode.
+      // If we can't even read chat list, don't risk creating duplicates!
+      return Map<FileCategory, int>.unmodifiable(resolved);
     }
+
+    // Adopt matched channels immediately
+    final stillMissing = <FileCategory>[];
+    for (final cat in missing) {
+      final foundId = existingByTitle[cat.channelTitle];
+      if (foundId != null && foundId != 0) {
+        resolved[cat] = foundId;
+        _cachedCategoryChats[cat] = foundId;
+        _knownChannelChatIds.add(foundId);
+        await _credentials.saveCategoryChatId(cat, foundId);
+      } else {
+        stillMissing.add(cat);
+      }
+    }
+
+    // 4. Create ONLY the genuinely missing private broadcast channels (one per category)
+    for (final cat in stillMissing) {
+      final created = await _floodGuard.run(() => _client.send({
+            '@type': 'createNewSupergroupChat',
+            'title': cat.channelTitle,
+            'is_forum': false,
+            'is_channel': true,
+            'description': cat.channelDescription,
+          }));
+      final newChatId = (created['id'] as num).toInt();
+      resolved[cat] = newChatId;
+      _cachedCategoryChats[cat] = newChatId;
+      _knownChannelChatIds.add(newChatId);
+      // Persist immediately after each channel so even an abrupt kill never duplicates it.
+      await _credentials.saveCategoryChatId(cat, newChatId);
+      await Future.delayed(const Duration(milliseconds: 200));
+    }
+
+    if (resolved.isNotEmpty) {
+      await _credentials.saveVaultChatId(
+        resolved[FileCategory.docs] ?? resolved.values.first,
+      );
+    }
+    return Map<FileCategory, int>.unmodifiable(resolved);
   }
 
   @override
@@ -674,6 +806,8 @@ class TdlibTelegramService implements TelegramService {
     required int topicId,
     required String localPath,
     required String captionJson,
+    bool waitForSendComplete = true,
+    void Function(int tdFileId)? onTdFileIdAssigned,
   }) async {
     final content = {
       '@type': 'inputMessageDocument',
@@ -691,11 +825,15 @@ class TdlibTelegramService implements TelegramService {
         'entities': [],
       },
     };
+
+    // Never pass forum topic_id when sending to a broadcast category channel or General root.
+    final useTopicId = topicId > 1 && !_knownChannelChatIds.contains(chatId);
+    Map<String, dynamic> pendingMsg;
     try {
-      return await _floodGuard.run(() => _client.send({
+      pendingMsg = await _floodGuard.run(() => _client.send({
             '@type': 'sendMessage',
             'chat_id': chatId,
-            if (topicId > 0)
+            if (useTopicId)
               'topic_id': {
                 '@type': 'messageTopicForum',
                 'forum_topic_id': topicId,
@@ -703,12 +841,88 @@ class TdlibTelegramService implements TelegramService {
             'input_message_content': content,
           }));
     } on TankException {
-      // Fallback without forum topic_id (e.g., Saved Messages or non-forum group)
-      return _floodGuard.run(() => _client.send({
+      if (!useTopicId) rethrow;
+      // Fallback without forum topic_id (e.g., Saved Messages or broadcast channel)
+      pendingMsg = await _floodGuard.run(() => _client.send({
             '@type': 'sendMessage',
             'chat_id': chatId,
             'input_message_content': content,
           }));
+    }
+
+    // Extract initial local TDLib file_id so UploadManager can stream real byte progress.
+    final initialTdFileId = _extractTdFileId(pendingMsg);
+    if (initialTdFileId != 0 && onTdFileIdAssigned != null) {
+      onTdFileIdAssigned(initialTdFileId);
+    }
+
+    if (!waitForSendComplete) return pendingMsg;
+
+    final sendingState = pendingMsg['sending_state'] as Map<String, dynamic>?;
+    final stateType = sendingState?['@type'] as String?;
+    final tempMsgId = (pendingMsg['id'] as num?)?.toInt();
+
+    // Already confirmed immediately by server (e.g. cached/instant file)
+    if (tempMsgId == null || stateType == null) {
+      return pendingMsg;
+    }
+
+    if (stateType == 'messageSendingStateFailed') {
+      final errCode = (sendingState?['error_code'] as num?)?.toInt() ?? 500;
+      final errMsg = (sendingState?['error_message'] as String?) ?? 'Send failed';
+      throw TankException.fromTdError(errCode, errMsg);
+    }
+
+    // Wait for TDLib's background upload to actually finish (`updateMessageSendSucceeded` / `Failed`).
+    final completer = Completer<Map<String, dynamic>>();
+    _pendingSends[tempMsgId] = completer;
+
+    try {
+      return await completer.future.timeout(
+        const Duration(minutes: 60),
+        onTimeout: () {
+          _pendingSends.remove(tempMsgId);
+          throw const TankException(
+            TankErrorCode.networkOffline,
+            technicalDetail: 'Upload timed out waiting for Telegram confirmation',
+          );
+        },
+      );
+    } finally {
+      _pendingSends.remove(tempMsgId);
+    }
+  }
+
+  int _extractTdFileId(Map<String, dynamic> msg) {
+    final content = msg['content'] as Map<String, dynamic>?;
+    if (content == null) return 0;
+    final type = content['@type'] as String?;
+    if (type == 'messageDocument') {
+      final doc = content['document'] as Map<String, dynamic>?;
+      return ((doc?['document'] as Map<String, dynamic>?)?['id'] as num?)?.toInt() ?? 0;
+    }
+    if (type == 'messageVideo') {
+      final video = content['video'] as Map<String, dynamic>?;
+      return ((video?['video'] as Map<String, dynamic>?)?['id'] as num?)?.toInt() ?? 0;
+    }
+    if (type == 'messageAudio') {
+      final audio = content['audio'] as Map<String, dynamic>?;
+      return ((audio?['audio'] as Map<String, dynamic>?)?['id'] as num?)?.toInt() ?? 0;
+    }
+    return 0;
+  }
+
+  @override
+  Future<void> cancelUpload(int tdFileId) async {
+    if (tdFileId == 0) return;
+    try {
+      await _floodGuard.run(() => _client.send({
+            '@type': 'cancelUploadFile',
+            'file_id': tdFileId,
+            'only_if_pending': false,
+          }));
+    } catch (_) {
+      // Ignore if upload already ended
     }
   }
 
@@ -807,6 +1021,14 @@ class TdlibTelegramService implements TelegramService {
 
   @override
   Future<void> logoutAndWipeSession() async {
+    for (final c in _pendingSends.values) {
+      if (!c.isCompleted) {
+        c.completeError(const TankException(TankErrorCode.sessionExpired));
+      }
+    }
+    _pendingSends.clear();
+    _cachedCategoryChats.clear();
+    _knownChannelChatIds.clear();
     try {
       if (_client.isInitialized) {
         await _client.send({'@type': 'logOut'});

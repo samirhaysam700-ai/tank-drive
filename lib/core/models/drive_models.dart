@@ -48,11 +48,44 @@ extension FileCategoryX on FileCategory {
         return isAr ? 'أخرى' : 'Other';
     }
   }
+
+  /// Dedicated private Telegram channel title for this file category.
+  String get channelTitle {
+    switch (this) {
+      case FileCategory.photos:
+        return 'Tank Drive - الصور';
+      case FileCategory.videos:
+        return 'Tank Drive - الفيديو';
+      case FileCategory.audio:
+        return 'Tank Drive - الصوت';
+      case FileCategory.docs:
+        return 'Tank Drive - المستندات';
+      case FileCategory.other:
+        return 'Tank Drive - أخرى';
+    }
+  }
+
+  /// Clear Arabic description shown inside the Telegram channel header.
+  String get channelDescription {
+    switch (this) {
+      case FileCategory.photos:
+        return 'قناة Tank Drive الخاصة لتخزين الصور فقط (بدون ضغط)';
+      case FileCategory.videos:
+        return 'قناة Tank Drive الخاصة لتخزين الفيديوهات فقط (بدون ضغط)';
+      case FileCategory.audio:
+        return 'قناة Tank Drive الخاصة لتخزين المقاطع الصوتية فقط';
+      case FileCategory.docs:
+        return 'قناة Tank Drive الخاصة لتخزين المستندات والملفات النصية فقط';
+      case FileCategory.other:
+        return 'قناة Tank Drive الخاصة لتخزين الملفات الأخرى فقط';
+    }
+  }
 }
 
 class DriveFile {
   final String id;
   final int messageId;
+  final int chatId;
   final int tdFileId;
   final String? localPath;
   final int topicId;
@@ -72,6 +105,7 @@ class DriveFile {
   const DriveFile({
     required this.id,
     required this.messageId,
+    this.chatId = 0,
     this.tdFileId = 0,
     this.localPath,
     required this.topicId,
@@ -99,6 +133,7 @@ class DriveFile {
 
   DriveFile copyWith({
     String? name,
+    int? chatId,
     int? tdFileId,
     String? localPath,
     int? topicId,
@@ -110,6 +145,7 @@ class DriveFile {
     return DriveFile(
       id: id,
       messageId: messageId,
+      chatId: chatId ?? this.chatId,
       tdFileId: tdFileId ?? this.tdFileId,
       localPath: localPath ?? this.localPath,
       topicId: topicId ?? this.topicId,
