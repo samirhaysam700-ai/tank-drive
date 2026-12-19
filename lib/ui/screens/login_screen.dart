@@ -44,22 +44,59 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void initState() {
     super.initState();
     final tg = ref.read(telegramServiceProvider);
-    _authSub = tg.authStateStream.listen((state) {
-      if (!mounted) return;
-      if (state == TelegramAuthState.waitingCode) {
-        setState(() {
-          _loading = false;
-          _stage = _LoginStage.otp;
-        });
-      } else if (state == TelegramAuthState.waitingPassword) {
-        setState(() {
-          _loading = false;
-          _stage = _LoginStage.twoFa;
-        });
-      } else if (state == TelegramAuthState.ready) {
-        _setupVaultAndSync();
-      }
+    _authSub = tg.authStateStream.listen(_syncStageFromAuth);
+    _syncStageFromAuth(tg.currentAuthState);
+    unawaited(tg.refreshAuthState().then((st) {
+      if (mounted) _syncStageFromAuth(st);
+    }));
+  }
+
+  void _syncStageFromAuth(TelegramAuthState state) {
+    if (!mounted) return;
+    if (state == TelegramAuthState.waitingPhone && _stage != _LoginStage.phone) {
+      setState(() {
+        _loading = false;
+        _stage = _LoginStage.phone;
+      });
+    } else if (state == TelegramAuthState.waitingCode) {
+      setState(() {
+        _loading = false;
+        _errorText = null;
+        _stage = _LoginStage.otp;
+      });
+    } else if (state == TelegramAuthState.waitingPassword) {
+      setState(() {
+        _loading = false;
+        _errorText = null;
+        _stage = _LoginStage.twoFa;
+      });
+    } else if (state == TelegramAuthState.ready) {
+      _setupVaultAndSync();
+    }
+  }
+
+  Future<void> _resetLoginSession() async {
+    final s = ref.read(stringsProvider);
+    setState(() {
+      _loading = true;
+      _errorText = null;
     });
+    try {
+      await ref.read(telegramServiceProvider).resetAuthSession();
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _otpController.clear();
+        _passwordController.clear();
+        _stage = _LoginStage.phone;
+      });
+    } on TankException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _errorText = e.localizedMessage(isAr: s.isAr);
+      });
+    }
   }
 
   @override
@@ -87,11 +124,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       await ref
           .read(telegramServiceProvider)
           .sendPhoneNumber('$_countryCode$raw');
-      if (mounted && _stage == _LoginStage.phone) {
-        setState(() {
-          _loading = false;
-          _stage = _LoginStage.otp;
-        });
+      if (!mounted) return;
+      final st = ref.read(telegramServiceProvider).currentAuthState;
+      setState(() => _loading = false);
+      if (st == TelegramAuthState.waitingCode) {
+        setState(() => _stage = _LoginStage.otp);
+      } else if (st == TelegramAuthState.waitingPassword) {
+        setState(() => _stage = _LoginStage.twoFa);
+      } else if (st == TelegramAuthState.ready) {
+        _setupVaultAndSync();
+      } else if (_stage == _LoginStage.phone) {
+        // Wait for authStateStream, fallback immediately if TDLib already sent the code
+        setState(() => _stage = _LoginStage.otp);
       }
     } on TankException catch (e) {
       if (!mounted) return;
@@ -195,10 +239,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 onPressed: () {
                   if (_stage == _LoginStage.phone) {
                     context.go('/onboarding');
-                  } else if (_stage == _LoginStage.otp) {
-                    setState(() => _stage = _LoginStage.phone);
-                  } else if (_stage == _LoginStage.twoFa) {
-                    setState(() => _stage = _LoginStage.otp);
+                  } else if (_stage == _LoginStage.otp ||
+                      _stage == _LoginStage.twoFa) {
+                    _resetLoginSession();
                   }
                 },
               ),
@@ -216,14 +259,30 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: scheme.error.withValues(alpha: 0.4)),
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Icon(Icons.error_outline_rounded, color: scheme.error),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        _errorText!,
-                        style: TextStyle(color: scheme.error, fontSize: 13),
+                    Row(
+                      children: [
+                        Icon(Icons.error_outline_rounded, color: scheme.error),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _errorText!,
+                            style: TextStyle(color: scheme.error, fontSize: 13),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: TextButton.icon(
+                        onPressed: _loading ? null : _resetLoginSession,
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: Text(
+                          s.t('إعادة ضبط جلسة الدخول', 'Reset login session'),
+                        ),
                       ),
                     ),
                   ],

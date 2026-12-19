@@ -130,5 +130,11 @@ void main() {
       expect(ex.floodWaitSeconds, 47);
       expect(ex.localizedMessage(isAr: true), contains('47'));
     });
+
+    test('parses unexpected setAuthenticationPhoneNumber error cleanly', () {
+      final ex = TankException.fromTdError(400, 'Call to setAuthenticationPhoneNumber unexpected');
+      expect(ex.code, TankErrorCode.unexpectedAuthState);
+      expect(ex.localizedMessage(isAr: true), contains('غير متزامنة'));
+    });
   });
 }

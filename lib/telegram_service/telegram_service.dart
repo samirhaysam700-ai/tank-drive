@@ -79,6 +79,8 @@ abstract class TelegramService {
   TelegramAuthState get currentAuthState;
 
   Future<void> initialize({required ApiCredentials credentials});
+  Future<TelegramAuthState> refreshAuthState();
+  Future<void> resetAuthSession();
   Future<void> sendPhoneNumber(String phoneNumber);
   Future<void> verifyCode(String code);
   Future<void> verifyPassword(String password);
@@ -132,6 +134,9 @@ class TdlibTelegramService implements TelegramService {
   TelegramAuthState _authState = TelegramAuthState.uninitialized;
   ApiCredentials? _activeCreds;
   String? _twoFaHint;
+  bool _applyingParams = false;
+  bool _paramsApplied = false;
+  String _lastRawAuthState = 'unknown';
 
   TdlibTelegramService({
     TdlibFfiClient? client,
@@ -155,6 +160,7 @@ class TdlibTelegramService implements TelegramService {
   TelegramAuthState get currentAuthState => _authState;
 
   String? get twoFaHint => _twoFaHint;
+  String get lastRawAuthState => _lastRawAuthState;
 
   @override
   Future<void> initialize({required ApiCredentials credentials}) async {
@@ -170,40 +176,166 @@ class TdlibTelegramService implements TelegramService {
     }
 
     _activeCreds = credentials;
+    await _credentials.saveApiCredentials(credentials);
+
+    if (_authState == TelegramAuthState.closed) {
+      await _client.dispose();
+      _paramsApplied = false;
+      _applyingParams = false;
+      _authState = TelegramAuthState.uninitialized;
+    }
+
     await _client.start();
 
     _updateSub?.cancel();
     _updateSub = _client.updates.listen(_handleUpdate);
 
-    await _applyTdlibParameters(credentials);
-    await _credentials.saveApiCredentials(credentials);
+    // Query TDLib's actual current authorization state first to avoid duplicate/racy setTdlibParameters calls.
+    final current = await refreshAuthState();
+
+    if (current == TelegramAuthState.waitingParameters ||
+        current == TelegramAuthState.uninitialized) {
+      await _applyTdlibParametersOnce(credentials);
+      await _waitForStableAuthState();
+    }
   }
 
-  Future<void> _applyTdlibParameters(ApiCredentials creds) async {
+  @override
+  Future<TelegramAuthState> refreshAuthState() async {
+    if (!_client.isInitialized) return _authState;
+    try {
+      final res = await _client.send({'@type': 'getAuthorizationState'});
+      _applyAuthorizationStateObject(res);
+    } catch (_) {
+      // Keep last known state if query fails momentarily
+    }
+    return _authState;
+  }
+
+  @override
+  Future<void> resetAuthSession() async {
+    try {
+      if (_client.isInitialized) {
+        await _client.send({'@type': 'logOut'});
+      }
+    } catch (_) {
+      // Continue with clean local restart
+    }
+
+    await _updateSub?.cancel();
+    _updateSub = null;
+    await _client.dispose();
+    _paramsApplied = false;
+    _applyingParams = false;
+    _authState = TelegramAuthState.uninitialized;
+
     final appDir = await getApplicationDocumentsDirectory();
-    final dbDir = p.join(appDir.path, 'tank_drive_tdlib', 'db');
-    final filesDir = p.join(appDir.path, 'tank_drive_tdlib', 'files');
-    await Directory(dbDir).create(recursive: true);
-    await Directory(filesDir).create(recursive: true);
+    final tdDir = Directory(p.join(appDir.path, 'tank_drive_tdlib'));
+    if (await tdDir.exists()) {
+      await tdDir.delete(recursive: true);
+    }
 
-    final dbKey = await _credentials.getOrCreateTdlibDbKey();
+    final creds = _activeCreds ?? await _credentials.readApiCredentials();
+    if (creds != null) {
+      await initialize(credentials: creds);
+    }
+  }
 
-    await _floodGuard.run(() => _client.send({
-          '@type': 'setTdlibParameters',
-          'use_test_dc': false,
-          'database_directory': dbDir,
-          'files_directory': filesDir,
-          'database_encryption_key': dbKey,
-          'use_file_database': true,
-          'use_chat_info_database': true,
-          'use_message_database': true,
-          'use_secret_chats': false,
-          'api_id': creds.apiId,
-          'api_hash': creds.apiHash,
-          'system_language_code': 'ar',
-          'device_model': 'Android',
-          'application_version': '1.0.0',
-        }));
+  Future<void> _applyTdlibParametersOnce(ApiCredentials creds) async {
+    if (_paramsApplied || _applyingParams) return;
+    _applyingParams = true;
+    try {
+      final appDir = await getApplicationDocumentsDirectory();
+      final dbDir = p.join(appDir.path, 'tank_drive_tdlib', 'db');
+      final filesDir = p.join(appDir.path, 'tank_drive_tdlib', 'files');
+      await Directory(dbDir).create(recursive: true);
+      await Directory(filesDir).create(recursive: true);
+
+      final dbKey = await _credentials.getOrCreateTdlibDbKey();
+
+      await _floodGuard.run(() => _client.send({
+            '@type': 'setTdlibParameters',
+            'use_test_dc': false,
+            'database_directory': dbDir,
+            'files_directory': filesDir,
+            'database_encryption_key': dbKey,
+            'use_file_database': true,
+            'use_chat_info_database': true,
+            'use_message_database': true,
+            'use_secret_chats': false,
+            'api_id': creds.apiId,
+            'api_hash': creds.apiHash,
+            'system_language_code': 'ar',
+            'device_model': 'Android',
+            'system_version': 'Android',
+            'application_version': '1.0.11',
+          }));
+      _paramsApplied = true;
+    } on TankException catch (e) {
+      // If TDLib already transitioned past WaitTdlibParameters, treat as applied.
+      if (e.code == TankErrorCode.unexpectedAuthState) {
+        _paramsApplied = true;
+        await refreshAuthState();
+        return;
+      }
+      rethrow;
+    } finally {
+      _applyingParams = false;
+    }
+  }
+
+  Future<TelegramAuthState> _waitForStableAuthState({
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
+    bool isStable(TelegramAuthState st) =>
+        st == TelegramAuthState.waitingPhone ||
+        st == TelegramAuthState.waitingCode ||
+        st == TelegramAuthState.waitingPassword ||
+        st == TelegramAuthState.ready;
+
+    if (isStable(_authState)) return _authState;
+
+    try {
+      return await authStateStream.firstWhere(isStable).timeout(timeout);
+    } on TimeoutException {
+      return refreshAuthState();
+    }
+  }
+
+  void _applyAuthorizationStateObject(Map<String, dynamic>? stateObj) {
+    final stateType = stateObj?['@type'] as String?;
+    if (stateType == null || stateType.isEmpty) return;
+    _lastRawAuthState = stateType;
+
+    switch (stateType) {
+      case 'authorizationStateWaitTdlibParameters':
+        _emitAuth(TelegramAuthState.waitingParameters);
+        break;
+      case 'authorizationStateWaitPhoneNumber':
+        _paramsApplied = true;
+        _emitAuth(TelegramAuthState.waitingPhone);
+        break;
+      case 'authorizationStateWaitCode':
+        _paramsApplied = true;
+        _emitAuth(TelegramAuthState.waitingCode);
+        break;
+      case 'authorizationStateWaitPassword':
+        _paramsApplied = true;
+        _twoFaHint = stateObj?['password_hint'] as String?;
+        _emitAuth(TelegramAuthState.waitingPassword);
+        break;
+      case 'authorizationStateReady':
+        _paramsApplied = true;
+        _emitAuth(TelegramAuthState.ready);
+        break;
+      case 'authorizationStateLoggingOut':
+        _emitAuth(TelegramAuthState.loggingOut);
+        break;
+      case 'authorizationStateClosed':
+        _paramsApplied = false;
+        _emitAuth(TelegramAuthState.closed);
+        break;
+    }
   }
 
   void _handleUpdate(Map<String, dynamic> update) {
@@ -211,35 +343,7 @@ class TdlibTelegramService implements TelegramService {
 
     if (type == 'updateAuthorizationState') {
       final stateObj = update['authorization_state'] as Map<String, dynamic>?;
-      final stateType = stateObj?['@type'] as String?;
-
-      switch (stateType) {
-        case 'authorizationStateWaitTdlibParameters':
-          _emitAuth(TelegramAuthState.waitingParameters);
-          if (_activeCreds != null) {
-            unawaited(_applyTdlibParameters(_activeCreds!));
-          }
-          break;
-        case 'authorizationStateWaitPhoneNumber':
-          _emitAuth(TelegramAuthState.waitingPhone);
-          break;
-        case 'authorizationStateWaitCode':
-          _emitAuth(TelegramAuthState.waitingCode);
-          break;
-        case 'authorizationStateWaitPassword':
-          _twoFaHint = stateObj?['password_hint'] as String?;
-          _emitAuth(TelegramAuthState.waitingPassword);
-          break;
-        case 'authorizationStateReady':
-          _emitAuth(TelegramAuthState.ready);
-          break;
-        case 'authorizationStateLoggingOut':
-          _emitAuth(TelegramAuthState.loggingOut);
-          break;
-        case 'authorizationStateClosed':
-          _emitAuth(TelegramAuthState.closed);
-          break;
-      }
+      _applyAuthorizationStateObject(stateObj);
     } else if (type == 'updateFile') {
       final file = update['file'] as Map<String, dynamic>?;
       if (file == null) return;
@@ -267,6 +371,40 @@ class TdlibTelegramService implements TelegramService {
 
   @override
   Future<void> sendPhoneNumber(String phoneNumber) async {
+    // Ensure TDLib is initialized and actually in authorizationStateWaitPhoneNumber before sending.
+    var st = await refreshAuthState();
+
+    if (st == TelegramAuthState.closed || st == TelegramAuthState.uninitialized) {
+      final creds = _activeCreds ?? await _credentials.readApiCredentials();
+      if (creds == null) {
+        throw const TankException(TankErrorCode.invalidApiCredentials);
+      }
+      await initialize(credentials: creds);
+      st = await refreshAuthState();
+    }
+
+    if (st == TelegramAuthState.waitingParameters) {
+      final creds = _activeCreds ?? await _credentials.readApiCredentials();
+      if (creds != null) {
+        await _applyTdlibParametersOnce(creds);
+        st = await _waitForStableAuthState();
+      }
+    }
+
+    // If TDLib is already past WaitPhoneNumber, let the authStateStream listener sync the UI cleanly.
+    if (st == TelegramAuthState.waitingCode ||
+        st == TelegramAuthState.waitingPassword ||
+        st == TelegramAuthState.ready) {
+      return;
+    }
+
+    if (st != TelegramAuthState.waitingPhone) {
+      throw TankException(
+        TankErrorCode.unexpectedAuthState,
+        technicalDetail: _lastRawAuthState,
+      );
+    }
+
     await _floodGuard.run(() => _client.send({
           '@type': 'setAuthenticationPhoneNumber',
           'phone_number': phoneNumber.trim(),
@@ -612,8 +750,12 @@ class TdlibTelegramService implements TelegramService {
       // Proceed with local wipe even if offline
     }
     await _updateSub?.cancel();
+    _updateSub = null;
     await _client.dispose();
     await _credentials.wipeAll();
+    _paramsApplied = false;
+    _applyingParams = false;
+    _lastRawAuthState = 'unknown';
 
     final appDir = await getApplicationDocumentsDirectory();
     final tdDir = Directory(p.join(appDir.path, 'tank_drive_tdlib'));

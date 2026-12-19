@@ -3,6 +3,7 @@ enum TankErrorCode {
   networkOffline,
   invalidApiCredentials,
   sessionExpired,
+  unexpectedAuthState,
   floodWait,
   invalidPhoneNumber,
   invalidOtpCode,
@@ -40,6 +41,10 @@ class TankException implements Exception {
         return isAr
             ? 'انتهت صلاحية جلسة تليجرام. يرجى تسجيل الدخول مرة أخرى.'
             : 'Your Telegram session expired. Please sign in again.';
+      case TankErrorCode.unexpectedAuthState:
+        return isAr
+            ? 'حالة جلسة تسجيل الدخول غير متزامنة ($technicalDetail). اضغط إعادة ضبط الجلسة وحاول مجدداً.'
+            : 'Login session state out of sync ($technicalDetail). Reset session and try again.';
       case TankErrorCode.floodWait:
         final sec = floodWaitSeconds ?? 30;
         return isAr
@@ -112,6 +117,12 @@ class TankException implements Exception {
     }
     if (upper.contains('PASSWORD_HASH_INVALID')) {
       return TankException(TankErrorCode.invalidTwoFaPassword, technicalDetail: message);
+    }
+    if (upper.contains('UNEXPECTED') &&
+        (upper.contains('SETAUTHENTICATION') ||
+            upper.contains('CHECKAUTHENTICATION') ||
+            upper.contains('SETTDLIBPARAMETERS'))) {
+      return TankException(TankErrorCode.unexpectedAuthState, technicalDetail: message);
     }
     if (upper.contains('AUTH_KEY') || upper.contains('SESSION_REVOKED') || httpCode == 401) {
       return TankException(TankErrorCode.sessionExpired, technicalDetail: message);
