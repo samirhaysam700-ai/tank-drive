@@ -1,0 +1,87 @@
+name: Build Signed Android Release APK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Tank Drive Android Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Fetch prebuilt Android TDLib (libtdjson.so)
+        run: |
+          mkdir -p android/app/src/main/jniLibs
+          ASSET_URL=$(curl -sSL https://api.github.com/repos/up9cloud/android-libtdjson/releases/latest \
+            | grep -o '"browser_download_url": *"[^"]*jniLibs\.tar\.gz"' \
+            | head -n 1 | cut -d'"' -f4)
+          echo "Downloading TDLib jniLibs from: $ASSET_URL"
+          curl -sSL "$ASSET_URL" -o jniLibs.tar.gz
+          tar -xzf jniLibs.tar.gz -C android/app/src/main/jniLibs --strip-components=1 || tar -xzf jniLibs.tar.gz -C android/app/src/main/jniLibs
+          rm -f jniLibs.tar.gz
+          find android/app/src/main/jniLibs -name "libtdjson.so"
+
+      - name: Decode persistent release keystore
+        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+          cat <<EOF > android/key.properties
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
+          storeFile=upload-keystore.jks
+          EOF
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze & run unit tests
+        run: |
+          flutter analyze
+          flutter test
+
+      - name: Build signed Release APK
+        run: flutter build apk --release --target-platform android-arm64,android-arm
+
+      - name: Rename release APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/TankDrive-release.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TankDrive-release-apk
+          path: build/app/outputs/flutter-apk/TankDrive-release.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release (on version tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/app/outputs/flutter-apk/TankDrive-release.apk

@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Tank Drive — UI/UX Interactive Prototype</title>
+<style>
+  :root {
+    --bg: #0D1117;
+    --surface: #161B22;
+    --surface2: #1F2630;
+    --border: #2A323F;
+    --text: #F3F5F8;
+    --muted: #9AA4B2;
+    --gold: #E9B949;
+    --gold-soft: #2B2312;
+    --teal: #2DD4BF;
+    --teal-soft: #102A28;
+    --danger: #F87171;
+    --success: #22C55E;
+    --warning: #F59E0B;
+    --tg: #2AABEE;
+    --photos: #E11D48;
+    --videos: #7C3AED;
+    --audio: #0891B2;
+    --docs: #2563EB;
+    --other: #D97706;
+  }
+  [data-theme="light"] {
+    --bg: #F8F7F3;
+    --surface: #FFFFFF;
+    --surface2: #F1EFE8;
+    --border: #E6E2D8;
+    --text: #171A1F;
+    --muted: #5D6572;
+    --gold: #B88114;
+    --gold-soft: #FFF4D6;
+    --teal: #0F766E;
+    --teal-soft: #E6F7F5;
+    --danger: #DC2626;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Cairo", "Tajawal", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+  }
+  .toolbar {
+    width: 100%;
+    max-width: 460px;
+    padding: 10px 14px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    z-index: 50;
+  }
+  .toolbar select, .toolbar button {
+    background: var(--surface2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 7px 10px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .toolbar select { flex: 1; }
+  .phone {
+    width: 100%;
+    max-width: 430px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    background: var(--bg);
+    min-height: calc(100vh - 54px);
+    padding-bottom: 76px;
+  }
+  .appbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px 10px;
+    gap: 10px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; }
+  .logo {
+    width: 34px; height: 34px; border-radius: 10px;
+    background: linear-gradient(135deg, var(--gold), #0F766E);
+    display: grid; place-items: center; flex-shrink: 0;
+    box-shadow: 0 4px 14px rgba(233,185,73,0.28);
+  }
+  .logo.lg { width: 72px; height: 72px; border-radius: 20px; margin: 0 auto 14px; }
+  .icon-btn {
+    width: 36px; height: 36px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--text); display: grid; place-items: center;
+    cursor: pointer; font-size: 16px;
+  }
+  .content { padding: 8px 16px 24px; display: flex; flex-direction: column; gap: 14px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 15px;
+  }
+  .hero {
+    background: linear-gradient(135deg, var(--gold-soft), var(--teal-soft));
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    padding: 18px;
+  }
+  .trust {
+    background: var(--teal-soft);
+    border: 1px solid rgba(45,212,191,0.3);
+    border-radius: 14px;
+    padding: 11px 13px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    display: flex;
+    gap: 9px;
+    align-items: flex-start;
+  }
+  .btn {
+    width: 100%; padding: 13px 16px; border-radius: 14px; border: none;
+    background: var(--gold); color: #171200; font-weight: 800; font-size: 14.5px;
+    cursor: pointer;
+  }
+  .btn.tg { background: var(--tg); color: #fff; }
+  .btn.outline { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  .btn.danger { background: var(--danger); color: #fff; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .muted { color: var(--muted); font-size: 12.5px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px;
+    border-radius: 99px; background: var(--surface); font-size: 11.5px; font-weight: 700;
+  }
+  .search-pill {
+    display: flex; align-items: center; gap: 10px; padding: 12px 14px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+    color: var(--muted); cursor: pointer; font-size: 14px;
+  }
+  .bar { height: 9px; border-radius: 99px; overflow: hidden; display: flex; background: var(--surface2); }
+  .hscroll { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+  .hscroll::-webkit-scrollbar { display: none; }
+  .folder-card {
+    min-width: 142px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 18px; padding: 12px; cursor: pointer;
+  }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
+  .file-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 18px; padding: 10px; cursor: pointer;
+  }
+  .thumb {
+    height: 98px; border-radius: 13px; display: grid; place-items: center;
+    position: relative; font-size: 32px; margin-bottom: 8px;
+  }
+  .badge {
+    position: absolute; bottom: 6px; inset-inline-end: 6px;
+    background: rgba(0,0,0,0.62); color: #fff; font-size: 10px; font-weight: 800;
+    padding: 2px 6px; border-radius: 6px;
+  }
+  .lock-badge {
+    position: absolute; top: 6px; inset-inline-start: 6px;
+    background: rgba(0,0,0,0.6); color: var(--gold); font-size: 11px;
+    padding: 3px 6px; border-radius: 7px;
+  }
+  .list-item {
+    display: flex; align-items: center; gap: 12px; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 16px; padding: 10px 12px; cursor: pointer;
+  }
+  .mini-thumb {
+    width: 44px; height: 44px; border-radius: 11px; display: grid; place-items: center;
+    font-size: 20px; flex-shrink: 0;
+  }
+  .field {
+    width: 100%; background: var(--surface2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 13px; padding: 12px 14px; font-size: 14px;
+  }
+  .chips { display: flex; gap: 7px; flex-wrap: wrap; }
+  .chip {
+    padding: 6px 12px; border-radius: 99px; border: 1px solid var(--border);
+    background: var(--surface); font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .chip.active { background: var(--gold-soft); border-color: var(--gold); color: var(--gold); }
+  .progress { height: 7px; border-radius: 99px; background: var(--surface2); overflow: hidden; margin: 10px 0 6px; }
+  .progress > div { height: 100%; background: var(--gold); border-radius: 99px; }
+  .bottom-nav {
+    position: fixed; bottom: 0; width: 100%; max-width: 430px;
+    background: var(--surface); border-top: 1px solid var(--border);
+    display: grid; grid-template-columns: repeat(4, 1fr); padding: 7px 6px 10px; z-index: 40;
+  }
+  .nav-item {
+    border: none; background: transparent; color: var(--muted);
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    font-size: 11.5px; font-weight: 700; cursor: pointer;
+  }
+  .nav-item.active { color: var(--gold); }
+  .nav-pill { padding: 3px 14px; border-radius: 99px; font-size: 18px; }
+  .nav-item.active .nav-pill { background: var(--gold-soft); }
+  .fab {
+    position: fixed; bottom: 78px; inset-inline-end: max(16px, calc(50% - 199px));
+    background: var(--gold); color: #191200; border: none; border-radius: 16px;
+    padding: 13px 18px; font-weight: 800; font-size: 14px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.35); cursor: pointer; z-index: 45;
+  }
+  .pin-grid { display: grid; grid-template-columns: repeat(3, 68px); gap: 14px; justify-content: center; margin-top: 18px; }
+  .pin-key {
+    width: 68px; height: 68px; border-radius: 99px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--text); font-size: 22px; font-weight: 800; cursor: pointer;
+  }
+  .step-bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .step-bar { height: 6px; border-radius: 99px; background: var(--border); }
+  .step-bar.on { background: var(--gold); }
+  .switch {
+    width: 44px; height: 24px; border-radius: 99px; background: var(--gold);
+    position: relative; flex-shrink: 0;
+  }
+  .switch::after {
+    content: ""; width: 18px; height: 18px; border-radius: 99px; background: #fff;
+    position: absolute; top: 3px; inset-inline-end: 3px;
+  }
+  .switch.off { background: var(--border); }
+  .switch.off::after { inset-inline-end: auto; inset-inline-start: 3px; }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <select id="screenSelect" onchange="go(this.value)">
+      <option value="onboarding">1. الإعداد الأولي (API Setup)</option>
+      <option value="login">2. تسجيل الدخول (+20 / OTP / 2FA)</option>
+      <option value="home" selected>3. الرئيسية (Home)</option>
+      <option value="folders">4. تصفح المجلدات (Topics)</option>
+      <option value="categories">5. التصنيفات والمساحة</option>
+      <option value="transfers">6. الرفع والتحميل (Queue)</option>
+      <option value="search">7. البحث السريع والفلاتر</option>
+      <option value="favorites">8. المفضلة (Favorites)</option>
+      <option value="trash">9. سلة المحذوفات (30 يوم)</option>
+      <option value="preview">10. معاينة الملفات (Preview)</option>
+      <option value="settings">11. الإعدادات (Settings)</option>
+      <option value="lock">12. قفل التطبيق (PIN / بصمة)</option>
+    </select>
+    <button onclick="toggleTheme()" id="themeBtn">☀️</button>
+    <button onclick="toggleLang()" id="langBtn">EN</button>
+  </div>
+
+  <div class="phone" id="app"></div>
+
+<script>
+const state = {
+  screen: 'home',
+  lang: 'ar',
+  theme: 'dark',
+  onboardStep: 0,
+  loginStep: 0,
+  viewMode: 'grid',
+  paused: false,
+  storageTarget: 'group',
+};
+
+const pyramidSvg = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+  <polygon points="12,3 3,20 12,20" fill="#ffffff"/>
+  <polygon points="12,3 21,20 12,20" fill="rgba(255,255,255,0.72)"/>
+  <path d="M9.5 14.8L12 12L14.5 14.8" stroke="#0F766E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+
+const T = (ar, en) => state.lang === 'ar' ? ar : en;
+
+const files = [
+  { id: 'f1', name: 'IMG_Pyramids_Sunset.jpg', ext: 'JPG', size: '6.2 MB', folder: 'نسخ الكاميرا التلقائي', bg: 'linear-gradient(135deg,#B45309,#78350F)', icon: '🖼️', enc: true, fav: true, chunks: 1 },
+  { id: 'f2', name: 'عقد_المشروع_2026.pdf', ext: 'PDF', size: '4.3 MB', folder: 'مستندات العمل', bg: 'rgba(37,99,235,0.18)', icon: '📄', enc: true, fav: true, chunks: 1 },
+  { id: 'f3', name: 'RedSea_Diving_4K.mp4', ext: 'MP4', size: '3.45 GB', folder: 'فيديوهات السفر', bg: 'linear-gradient(135deg,#7C3AED,#4C1D95)', icon: '🎬', enc: false, fav: false, chunks: 2 },
+  { id: 'f4', name: 'اجتماع_الفريق.m4a', ext: 'M4A', size: '18.4 MB', folder: 'محاضرات وكتب', bg: 'rgba(8,145,178,0.18)', icon: '🎧', enc: false, fav: false, chunks: 1 },
+];
+
+const folders = [
+  { name: 'General', count: 18, size: '420 MB', icon: '🏠', color: '#E9B949' },
+  { name: 'نسخ الكاميرا التلقائي', count: 342, size: '4.1 GB', icon: '📷', color: '#E11D48' },
+  { name: 'مستندات العمل', count: 46, size: '310 MB', icon: '💼', color: '#2563EB' },
+  { name: 'فيديوهات السفر', count: 14, size: '6.85 GB', icon: '🎥', color: '#7C3AED' },
+];
+
+function go(scr) {
+  state.screen = scr;
+  document.getElementById('screenSelect').value = scr;
+  render();
+}
+function toggleTheme() {
+  state.theme = state.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', state.theme);
+  document.getElementById('themeBtn').textContent = state.theme === 'dark' ? '☀️' : '🌙';
+}
+function toggleLang() {
+  state.lang = state.lang === 'ar' ? 'en' : 'ar';
+  document.documentElement.dir = state.lang === 'ar' ? 'rtl' : 'ltr';
+  document.documentElement.lang = state.lang;
+  document.getElementById('langBtn').textContent = state.lang === 'ar' ? 'EN' : 'عربي';
+  render();
+}
+
+function bottomNav(active) {
+  const tabs = [
+    ['home', '🏠', T('الرئيسية', 'Home')],
+    ['folders', '📁', T('ملفاتي', 'Files')],
+    ['categories', '📊', T('التصنيفات', 'Categories')],
+    ['transfers', '⇅', T('التحويلات', 'Transfers')],
+  ];
+  return `
+    <button class="fab" onclick="go('transfers')">＋ ${T('رفع', 'Upload')}</button>
+    <div class="bottom-nav">
+      ${tabs.map(([id, ic, lbl]) => `
+        <button class="nav-item ${active===id?'active':''}" onclick="go('${id}')">
+          <div class="nav-pill">${ic}</div>
+          <span>${lbl}</span>
+        </button>`).join('')}
+    </div>`;
+}
+
+function renderOnboarding() {
+  const step = state.onboardStep;
+  let body = '';
+  if (step === 0) {
+    body = `
+      <div class="hero" style="text-align:center">
+        <div class="logo lg">${pyramidSvg}</div>
+        <h2 style="margin:0 0 8px">${T('افتح موقع تليجرام الرسمي', 'Open Telegram Portal')}</h2>
+        <p class="muted" style="line-height:1.6;margin:0 0 14px">${T('كل مستخدم يستخدم api_id و api_hash الخاصين بيه فقط بدون أي سيرفر للمطوّر.', 'Every user brings their own API keys with zero developer servers.')}</p>
+        <div class="chips" style="justify-content:center">
+          <span class="pill">☁️ ${T('حتى 2GB–4GB', 'Up to 2–4GB')}</span>
+          <span class="pill">🔒 AES-256</span>
+          <span class="pill">🛡️ ${T('حسابك فقط', 'Your Account Only')}</span>
+        </div>
+      </div>
+      <div class="trust">🛡️ <span>${T('ملفاتك بتتحفظ على حسابك أنت في تليجرام فقط، ولا أحد غيرك يقدر يوصلها.', 'Your files stay strictly on your own Telegram account — nobody else can access them.')}</span></div>
+      <button class="btn tg" onclick="window.open('https://my.telegram.org','_blank')">🌐 ${T('افتح موقع تليجرام (my.telegram.org)', 'Open my.telegram.org')}</button>
+      <button class="btn outline" onclick="state.onboardStep=1;render()">${T('التالي: شرح الحصول على المفاتيح ←', 'Next: How to get keys →')}</button>`;
+  } else if (step === 1) {
+    const steps = [
+      ['1️⃣', T('سجّل الدخول برقم هاتفك على my.telegram.org', 'Sign in with your phone on my.telegram.org')],
+      ['2️⃣', T('اضغط على "API development tools"', 'Tap "API development tools"')],
+      ['3️⃣', T('املأ اسم التطبيق (Tank Drive) والـ Short name', 'Fill App title (Tank Drive) & Short name')],
+      ['4️⃣', T('انسخ قيمتي api_id و api_hash الظاهرتين', 'Copy your api_id & api_hash')],
+    ];
+    body = `
+      <h3 style="margin:0">${T('خطوات الحصول على المفاتيح', 'How to get your keys')}</h3>
+      ${steps.map(([n, txt]) => `<div class="card row" style="justify-content:flex-start"><span style="font-size:22px">${n}</span><strong style="font-size:13.5px">${txt}</strong></div>`).join('')}
+      <div class="row">
+        <button class="btn outline" style="width:36%" onclick="state.onboardStep=0;render()">${T('السابق', 'Back')}</button>
+        <button class="btn" onclick="state.onboardStep=2;render()">${T('إدخال المفاتيح', 'Enter Keys')}</button>
+      </div>`;
+  } else {
+    body = `
+      <div class="card" style="display:flex;flex-direction:column;gap:12px">
+        <div>
+          <div class="row" style="margin-bottom:6px"><strong>api_id</strong><span class="muted">${T('أرقام فقط', 'Digits only')}</span></div>
+          <div class="row"><input class="field" dir="ltr" placeholder="12345678" /><button class="icon-btn" style="width:auto;padding:0 12px;font-size:12px">${T('لصق', 'Paste')}</button></div>
+        </div>
+        <div>
+          <div class="row" style="margin-bottom:6px"><strong>api_hash</strong><span class="muted">32 chars</span></div>
+          <div class="row"><input class="field" dir="ltr" placeholder="0123456789abcdef0123456789abcdef" /><button class="icon-btn" style="width:auto;padding:0 12px;font-size:12px">${T('لصق', 'Paste')}</button></div>
+        </div>
+      </div>
+      <div class="trust">🔐 <span>${T('تُحفظ القيمتان في التخزين الآمن (Secure Storage) على جهازك فقط.', 'Stored only in encrypted local storage on your device.')}</span></div>
+      <button class="btn" onclick="go('login')">${T('تحقق ومتابعة', 'Verify & Continue')}</button>`;
+  }
+  return `
+    <div class="appbar"><div class="brand"><div class="logo">${pyramidSvg}</div>${T('تانك درايف', 'Tank Drive')}</div><span class="muted">${step+1}/3</span></div>
+    <div class="content">
+      <div class="step-bars">${[0,1,2].map(i=>`<div class="step-bar ${i<=step?'on':''}"></div>`).join('')}</div>
+      ${body}
+    </div>`;
+}
+
+function renderLogin() {
+  const s = state.loginStep;
+  const views = [
+    `<div style="text-align:center;font-size:44px">✈️</div>
+     <h2 style="text-align:center;margin:0">${T('تسجيل الدخول بتليجرام', 'Sign in to Telegram')}</h2>
+     <p class="muted" style="text-align:center;margin:0">${T('اختر كود الدولة وأدخل رقم هاتفك', 'Select country code and enter your phone')}</p>
+     <div class="row" dir="ltr"><input class="field" style="width:105px" value="+20 🇪🇬" /><input class="field" placeholder="100 123 4567" /></div>
+     <div class="trust">🛡️ <span>${T('ملفاتك بتتحفظ على حسابك أنت في تليجرام فقط.', 'Files are saved strictly on your Telegram account.')}</span></div>
+     <button class="btn" onclick="state.loginStep=1;render()">${T('إرسال كود التحقق', 'Send Code')}</button>`,
+    `<h2 style="text-align:center;margin:0">${T('أدخل كود التحقق (OTP)', 'Enter Verification Code')}</h2>
+     <input class="field" dir="ltr" style="text-align:center;font-size:26px;letter-spacing:12px;font-weight:800" placeholder="•••••" />
+     <button class="btn" onclick="state.loginStep=2;render()">${T('تأكيد الكود', 'Verify Code')}</button>`,
+    `<h2 style="text-align:center;margin:0">${T('كلمة مرور التحقق بخطوتين (2FA)', 'Two-Step Verification')}</h2>
+     <input class="field" type="password" placeholder="${T('كلمة المرور السحابية', 'Cloud password')}" />
+     <button class="btn" onclick="state.loginStep=0;go('home')">${T('دخول وإنشاء جروب Tank Drive', 'Sign in & Create Tank Drive Group')}</button>`
+  ];
+  return `<div class="appbar"><button class="icon-btn" onclick="go('onboarding')">←</button><strong>${T('تسجيل الدخول', 'Login')}</strong><span style="width:36px"></span></div><div class="content">${views[s]}</div>`;
+}
+
+function renderHome() {
+  return `
+    <div class="appbar">
+      <div class="brand"><div class="logo">${pyramidSvg}</div>${T('تانك درايف', 'Tank Drive')}</div>
+      <div class="row" style="gap:6px">
+        <button class="icon-btn" title="Favorites" onclick="go('favorites')">⭐</button>
+        <button class="icon-btn" title="Trash" onclick="go('trash')">🗑️</button>
+        <button class="icon-btn" title="Settings" onclick="go('settings')">⚙️</button>
+      </div>
+    </div>
+    <div class="content">
+      <div class="search-pill" onclick="go('search')">🔍 <span style="flex:1">${T('ابحث في ملفاتك ومجلداتك...', 'Search files & folders...')}</span> 🎛️</div>
+      <div class="hero">
+        <div class="row" style="margin-bottom:10px">
+          <span class="pill">🔒 ${T('جروب خاص: Tank Drive', 'Private Group: Tank Drive')}</span>
+          <strong style="color:var(--gold);font-size:12px">2GB / file</strong>
+        </div>
+        <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:10px">
+          <span style="font-size:28px;font-weight:900">12.6 GB</span>
+          <span class="muted">${T('مخزّنة في 481 ملف', 'across 481 files')}</span>
+        </div>
+        <div class="bar">
+          <div style="width:42%;background:var(--videos)"></div>
+          <div style="width:28%;background:var(--photos)"></div>
+          <div style="width:14%;background:var(--docs)"></div>
+          <div style="width:8%;background:var(--audio)"></div>
+          <div style="width:8%;background:var(--other)"></div>
+        </div>
+      </div>
+      <div class="row"><strong>${T('المجلدات (Topics)', 'Folders (Topics)')}</strong><span class="muted" style="color:var(--gold);cursor:pointer" onclick="go('folders')">${T('عرض الكل', 'View all')}</span></div>
+      <div class="hscroll">
+        ${folders.map(f=>`
+          <div class="folder-card" onclick="go('folders')">
+            <div style="font-size:24px;margin-bottom:10px">${f.icon}</div>
+            <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${f.name}</div>
+            <div class="muted" style="font-size:11px">${f.count} ${T('ملف','items')} • ${f.size}</div>
+          </div>`).join('')}
+      </div>
+      <div class="row">
+        <strong>${T('الملفات الأخيرة', 'Recent Files')}</strong>
+        <button class="icon-btn" style="width:auto;padding:0 10px;font-size:12px" onclick="state.viewMode=state.viewMode==='grid'?'list':'grid';render()">${state.viewMode==='grid'?'☰ List':'⊞ Grid'}</button>
+      </div>
+      ${state.viewMode==='grid' ? `
+        <div class="grid2">
+          ${files.map(f=>`
+            <div class="file-card" onclick="go('preview')">
+              <div class="thumb" style="background:${f.bg}">
+                ${f.icon}
+                ${f.enc?'<span class="lock-badge">🔒</span>':''}
+                <span class="badge">${f.ext}</span>
+              </div>
+              <div style="font-weight:700;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${f.name}</div>
+              <div class="muted" style="font-size:11px">${f.size} ${f.chunks>1?'• 2x':''}</div>
+            </div>`).join('')}
+        </div>` : `
+        ${files.map(f=>`
+          <div class="list-item" onclick="go('preview')">
+            <div class="mini-thumb" style="background:${f.bg}">${f.icon}</div>
+            <div style="flex:1;min-width:0">
+              <div style="font-weight:700;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${f.name}</div>
+              <div class="muted">${f.size} • ${f.folder}</div>
+            </div>
+            <span>⋮</span>
+          </div>`).join('')}`}
+    </div>${bottomNav('home')}`;
+}
+
+function renderFolders() {
+  return `
+    <div class="appbar"><strong>${T('ملفاتي والمجلدات (Topics)', 'My Files & Topics')}</strong><button class="icon-btn">＋</button></div>
+    <div class="content">
+      <div class="grid2">
+        ${folders.map(f=>`
+          <div class="card" style="cursor:pointer">
+            <div style="font-size:26px;margin-bottom:8px">${f.icon}</div>
+            <div style="font-weight:800;font-size:13.5px">${f.name}</div>
+            <div class="muted">${f.count} • ${f.size}</div>
+          </div>`).join('')}
+      </div>
+      <strong>${T('ملفات المجلد', 'Folder Files')}</strong>
+      ${files.map(f=>`
+        <div class="list-item" onclick="go('preview')">
+          <div class="mini-thumb" style="background:${f.bg}">${f.icon}</div>
+          <div style="flex:1;min-width:0"><div style="font-weight:700;font-size:13.5px">${f.name}</div><div class="muted">${f.size} • Topic: ${f.folder}</div></div>
+          ${f.enc?'<span>🔒</span>':''}
+        </div>`).join('')}
+    </div>${bottomNav('folders')}`;
+}
+
+function renderCategories() {
+  const cats = [
+    ['🖼️', T('صور','Photos'), '342', '4.1 GB', 'var(--photos)'],
+    ['🎬', T('فيديو','Videos'), '14', '6.85 GB', 'var(--videos)'],
+    ['🎧', T('صوت','Audio'), '38', '420 MB', 'var(--audio)'],
+    ['📄', T('مستندات','Documents'), '69', '940 MB', 'var(--docs)'],
+    ['📦', T('أخرى','Other'), '18', '290 MB', 'var(--other)'],
+  ];
+  return `
+    <div class="appbar"><strong>${T('التصنيفات والمساحة', 'Categories & Storage')}</strong></div>
+    <div class="content">
+      <div class="card">
+        <div class="row"><strong>${T('المساحة المستخدمة', 'Storage Usage')}</strong><strong style="color:var(--gold)">12.6 GB</strong></div>
+        <p class="muted" style="margin:4px 0 10px">${T('481 ملف مفهرس محلياً • مساحة غير محدودة على تليجرام', '481 indexed files • Unlimited Telegram cloud')}</p>
+        <div class="bar" style="height:12px">
+          <div style="width:45%;background:var(--videos)"></div>
+          <div style="width:30%;background:var(--photos)"></div>
+          <div style="width:12%;background:var(--docs)"></div>
+          <div style="width:7%;background:var(--audio)"></div>
+          <div style="width:6%;background:var(--other)"></div>
+        </div>
+        <div class="row" style="margin-top:12px"><span class="muted">🧹 ${T('كاش التصغيرات: 148 MB', 'Thumbnail Cache: 148 MB')}</span><strong style="color:var(--teal);font-size:12.5px">${T('مسح الكاش', 'Clear')}</strong></div>
+      </div>
+      <div class="grid2">
+        ${cats.map(([ic,name,cnt,sz,col])=>`
+          <div class="card">
+            <div class="row" style="margin-bottom:10px"><span style="font-size:22px">${ic}</span><strong style="color:${col}">${cnt}</strong></div>
+            <div style="font-weight:800">${name}</div>
+            <div class="muted">${sz}</div>
+          </div>`).join('')}
+      </div>
+    </div>${bottomNav('categories')}`;
+}
+
+function renderTransfers() {
+  return `
+    <div class="appbar"><strong>${T('الرفع والتحميل', 'Uploads & Downloads')}</strong></div>
+    <div class="content">
+      <div class="trust">⚡ <span>${T('خدمة الخلفية نشطة مع إعادة المحاولة التلقائية وحماية FloodWait الذكية.', 'Foreground service active with auto-retry & FloodWait protection.')}</span></div>
+      <div class="card">
+        <div class="row">
+          <div><strong>Wedding_Highlight_4K.mp4 🔒</strong><div class="muted">1.62 GB / 2.80 GB • ${T('جزء 2/2', 'Chunk 2/2')}</div></div>
+          <button class="icon-btn" onclick="state.paused=!state.paused;render()">${state.paused?'▶':'⏸'}</button>
+        </div>
+        <div class="progress"><div style="width:58%;background:${state.paused?'var(--warning)':'var(--gold)'}"></div></div>
+        <div class="row"><strong style="font-size:12px">${state.paused?T('متوقف مؤقتاً','Paused'):'12.4 MB/s'}</strong><span class="muted">58% • ${T('متبقي 1 د 35 ث','ETA 1m 35s')}</span></div>
+      </div>
+      <div class="card">
+        <div class="row">
+          <div><strong>Architecture_Portfolio_2026.pdf 🔒</strong><div class="muted">61 MB / 86 MB • ${T('جاري التحميل', 'Downloading')}</div></div>
+          <button class="icon-btn">⏸</button>
+        </div>
+        <div class="progress"><div style="width:71%;background:var(--teal)"></div></div>
+        <div class="row"><strong style="font-size:12px">8.1 MB/s</strong><span class="muted">71% • 4s</span></div>
+      </div>
+    </div>${bottomNav('transfers')}`;
+}
+
+function renderSearch() {
+  return `
+    <div class="appbar"><button class="icon-btn" onclick="go('home')">←</button><input class="field" placeholder="${T('ابحث بالاسم أو الوسم...', 'Search name or tag...')}" style="flex:1" /></div>
+    <div class="content">
+      <div class="chips">
+        <span class="chip active">${T('الكل','All')}</span>
+        <span class="chip">🖼️ ${T('صور','Photos')}</span>
+        <span class="chip">🎬 ${T('فيديو','Videos')}</span>
+        <span class="chip">📄 ${T('مستندات','Docs')}</span>
+        <span class="chip">📅 ${T('آخر 7 أيام','Last 7d')}</span>
+      </div>
+      ${files.map(f=>`<div class="list-item" onclick="go('preview')"><div class="mini-thumb" style="background:${f.bg}">${f.icon}</div><div style="flex:1"><strong>${f.name}</strong><div class="muted">${f.size} • ${f.folder}</div></div></div>`).join('')}
+    </div>`;
+}
+
+function renderFavorites() {
+  return `
+    <div class="appbar"><button class="icon-btn" onclick="go('home')">←</button><strong>⭐ ${T('المفضلة', 'Favorites')}</strong><span style="width:36px"></span></div>
+    <div class="content">
+      ${files.filter(f=>f.fav).map(f=>`<div class="list-item" onclick="go('preview')"><div class="mini-thumb" style="background:${f.bg}">${f.icon}</div><div style="flex:1"><strong>${f.name}</strong><div class="muted">${f.size} • ${f.folder}</div></div><span>⭐</span></div>`).join('')}
+    </div>`;
+}
+
+function renderTrash() {
+  return `
+    <div class="appbar"><button class="icon-btn" onclick="go('home')">←</button><strong>🗑️ ${T('سلة المحذوفات', 'Trash')}</strong><span style="color:var(--danger);font-size:12.5px;font-weight:700">${T('إفراغ','Empty')}</span></div>
+    <div class="content">
+      <div class="card" style="border-color:rgba(245,158,11,0.4);background:rgba(245,158,11,0.1);font-size:12.5px">⏳ ${T('تُحفظ الملفات محلياً 30 يوماً قبل حذف رسالتها نهائياً من جروب تليجرام.', 'Items stay in Trash for 30 days before permanent deletion from Telegram.')}</div>
+      <div class="list-item"><div class="mini-thumb" style="background:rgba(37,99,235,0.2)">📄</div><div style="flex:1"><strong>مسودة_قديمة.pptx</strong><div class="muted">24 MB • ${T('متبقي 24 يوم','24d left')}</div></div><button class="icon-btn">↺</button><button class="icon-btn" style="color:var(--danger)">✕</button></div>
+      <div class="list-item"><div class="mini-thumb" style="background:rgba(124,58,237,0.2)">🎬</div><div style="flex:1"><strong>ScreenRecording_Test.mp4</strong><div class="muted" style="color:var(--danger)">95 MB • ${T('متبقي 5 أيام','5d left')}</div></div><button class="icon-btn">↺</button><button class="icon-btn" style="color:var(--danger)">✕</button></div>
+    </div>`;
+}
+
+function renderPreview() {
+  return `
+    <div class="appbar"><button class="icon-btn" onclick="go('home')">←</button><div style="flex:1;min-width:0"><strong style="font-size:14px">RedSea_Diving_4K.mp4</strong><div class="muted">3.45 GB • 2 Chunks</div></div><button class="icon-btn">⭐</button></div>
+    <div class="content">
+      <div style="border-radius:22px;padding:42px 20px;text-align:center;background:linear-gradient(135deg,#7C3AED,#161B22)">
+        <div style="font-size:62px">🎬</div>
+        <h3 style="margin:10px 0 6px;color:#fff">RedSea_Diving_4K.mp4</h3>
+        <div class="progress" style="margin:18px 0"><div style="width:36%"></div></div>
+        <div style="font-size:24px;display:flex;justify-content:center;gap:22px;color:#fff">⏪ <span style="background:var(--gold);color:#000;border-radius:99px;padding:4px 14px">▶</span> ⏩</div>
+        <p style="color:rgba(255,255,255,0.75);font-size:12px;margin-top:12px">${T('بث مباشر من تليجرام بدون ضغط', 'Lossless Telegram Direct Streaming')}</p>
+      </div>
+      <div class="card row" style="justify-content:space-around">
+        <span>⬇️ ${T('تحميل','Download')}</span><span>📤 ${T('مشاركة','Share')}</span><span>ℹ️ Metadata</span><span style="color:var(--danger)">🗑️ ${T('حذف','Delete')}</span>
+      </div>
+    </div>`;
+}
+
+function renderSettings() {
+  return `
+    <div class="appbar"><button class="icon-btn" onclick="go('home')">←</button><strong>⚙️ ${T('الإعدادات', 'Settings')}</strong><span style="width:36px"></span></div>
+    <div class="content">
+      <div class="card row"><div><strong>أحمد محمود</strong><div class="muted">+20 100 123 4567</div></div><span class="pill" style="color:var(--success)">● ${T('متصل','Connected')}</span></div>
+      <div class="card" style="display:flex;flex-direction:column;gap:12px">
+        <strong style="color:var(--gold);font-size:13px">${T('مكان التخزين', 'Storage Target')}</strong>
+        <label class="row"><input type="radio" name="st" checked /> <span style="flex:1">${T('جروب خاص "Tank Drive" (الافتراضي)', 'Private Group "Tank Drive"')}</span></label>
+        <label class="row"><input type="radio" name="st" /> <span style="flex:1">${T('الرسائل المحفوظة (Saved Messages)', 'Saved Messages')}</span></label>
+      </div>
+      <div class="card" style="display:flex;flex-direction:column;gap:14px">
+        <strong style="color:var(--gold);font-size:13px">${T('الأمان والنسخ الاحتياطي', 'Security & Backup')}</strong>
+        <div class="row"><span>📷 ${T('رفع تلقائي للكاميرا (Auto Backup)', 'Camera Auto Backup')}</span><div class="switch"></div></div>
+        <div class="row"><span>🔐 ${T('تشفير AES-256 قبل الرفع', 'AES-256 Client Encryption')}</span><div class="switch"></div></div>
+        <div class="row" onclick="go('lock')" style="cursor:pointer"><span>👆 ${T('قفل التطبيق (بصمة / PIN)', 'App Lock (Biometric / PIN)')}</span><div class="switch off"></div></div>
+      </div>
+      <div class="card" style="display:flex;flex-direction:column;gap:12px">
+        <strong style="color:var(--gold);font-size:13px">${T('الحساب وبيانات API', 'API & Account')}</strong>
+        <button class="btn outline" onclick="go('onboarding')">🔑 ${T('تغيير بيانات API', 'Change API Credentials')}</button>
+        <button class="btn danger" onclick="go('onboarding')">🚪 ${T('تسجيل الخروج وحذف البيانات المحلية', 'Log Out & Wipe Local Data')}</button>
+      </div>
+    </div>`;
+}
+
+function renderLock() {
+  return `
+    <div class="content" style="text-align:center;padding-top:34px">
+      <div class="logo lg">${pyramidSvg}</div>
+      <h2 style="margin:0 0 6px">${T('تانك درايف', 'Tank Drive')}</h2>
+      <p class="muted">${T('أدخل رمز PIN أو استخدم البصمة للدخول', 'Enter PIN or use biometric unlock')}</p>
+      <div style="display:flex;justify-content:center;gap:14px;margin:14px 0">
+        <span style="width:14px;height:14px;border-radius:99px;background:var(--gold)"></span>
+        <span style="width:14px;height:14px;border-radius:99px;background:var(--gold)"></span>
+        <span style="width:14px;height:14px;border-radius:99px;border:2px solid var(--gold)"></span>
+        <span style="width:14px;height:14px;border-radius:99px;border:2px solid var(--gold)"></span>
+      </div>
+      <div class="pin-grid">
+        ${['1','2','3','4','5','6','7','8','9','👆','0','⌫'].map(k=>`<button class="pin-key" onclick="go('home')">${k}</button>`).join('')}
+      </div>
+    </div>`;
+}
+
+function render() {
+  const map = {
+    onboarding: renderOnboarding,
+    login: renderLogin,
+    home: renderHome,
+    folders: renderFolders,
+    categories: renderCategories,
+    transfers: renderTransfers,
+    search: renderSearch,
+    favorites: renderFavorites,
+    trash: renderTrash,
+    preview: renderPreview,
+    settings: renderSettings,
+    lock: renderLock,
+  };
+  document.getElementById('app').innerHTML = map[state.screen]();
+}
+render();
+</script>
+</body>
+</html>

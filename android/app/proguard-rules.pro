@@ -1,0 +1,3 @@
+-keep class com.pravera.flutter_foreground_task.** { *; }
+-keep class androidx.biometric.** { *; }
+-dontwarn com.google.errorprone.annotations.**
