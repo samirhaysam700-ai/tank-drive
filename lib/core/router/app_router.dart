@@ -1,4 +1,5 @@
 import 'package:go_router/go_router.dart';
+import '../../ui/screens/boot_screen.dart';
 import '../../ui/screens/favorites_screen.dart';
 import '../../ui/screens/file_preview_screen.dart';
 import '../../ui/screens/folder_browser_screen.dart';
@@ -11,8 +12,12 @@ import '../../ui/screens/splash_lock_screen.dart';
 import '../../ui/screens/trash_screen.dart';
 
 final appRouter = GoRouter(
-  initialLocation: '/onboarding',
+  initialLocation: '/boot',
   routes: [
+    GoRoute(
+      path: '/boot',
+      builder: (_, __) => const BootScreen(),
+    ),
     GoRoute(
       path: '/lock',
       builder: (_, __) => const SplashLockScreen(),

@@ -1,5 +1,8 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:share_plus/share_plus.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_colors.dart';
@@ -94,6 +97,11 @@ class FileThumbnailBox extends StatelessWidget {
   Widget build(BuildContext context) {
     final isMedia = file.category == FileCategory.photos ||
         file.category == FileCategory.videos;
+    final hasLocalImage = file.category == FileCategory.photos &&
+        file.localPath != null &&
+        file.localPath!.isNotEmpty &&
+        File(file.localPath!).existsSync();
+
     return ClipRRect(
       borderRadius: borderRadius,
       child: Container(
@@ -117,27 +125,24 @@ class FileThumbnailBox extends StatelessWidget {
         child: Stack(
           alignment: Alignment.center,
           children: [
-            Icon(
-              file.category.icon,
-              size: (height != null && height! < 64) ? 24 : 38,
-              color: isMedia ? Colors.white.withValues(alpha: 0.92) : file.category.color,
-            ),
-            if (file.isEncrypted)
-              PositionedDirectional(
-                top: 6,
-                start: 6,
-                child: Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.52),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Icon(
-                    Icons.lock_rounded,
-                    size: 12,
-                    color: AppColors.goldDark,
+            if (hasLocalImage)
+              Positioned.fill(
+                child: Image.file(
+                  File(file.localPath!),
+                  fit: BoxFit.cover,
+                  cacheWidth: 360,
+                  errorBuilder: (_, __, ___) => Icon(
+                    file.category.icon,
+                    size: (height != null && height! < 64) ? 24 : 38,
+                    color: Colors.white.withValues(alpha: 0.92),
                   ),
                 ),
+              )
+            else
+              Icon(
+                file.category.icon,
+                size: (height != null && height! < 64) ? 24 : 38,
+                color: isMedia ? Colors.white.withValues(alpha: 0.92) : file.category.color,
               ),
             if (file.chunkCount > 1)
               PositionedDirectional(
@@ -408,27 +413,46 @@ Future<void> showFileActionsSheet(
                 leading: FileThumbnailBox(file: file, width: 46, height: 46),
                 title: Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(
-                  '${formatBytes(file.sizeBytes)} • Topic: ${file.folderName}'
-                  '${file.isEncrypted ? (s.isAr ? ' • مشفّر AES-256' : ' • AES-256') : ''}',
+                  '${formatBytes(file.sizeBytes)} • Topic: ${file.folderName}',
                 ),
               ),
               const Divider(),
               ListTile(
+                leading: const Icon(Icons.open_in_new_rounded),
+                title: Text(s.t('فتح الملف', 'Open File')),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final local = await _ensureLocalFile(context, ref, file);
+                  if (local != null) {
+                    await OpenFilex.open(local.path);
+                  }
+                },
+              ),
+              ListTile(
                 leading: const Icon(Icons.download_rounded),
                 title: Text(s.download),
-                onTap: () {
+                onTap: () async {
                   Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(s.t('تمت الإضافة لقائمة التحميل', 'Added to download queue')),
-                    ),
-                  );
+                  final local = await _ensureLocalFile(context, ref, file);
+                  if (local != null && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(s.t('تم تنزيل الملف بنجاح', 'File downloaded')),
+                      ),
+                    );
+                  }
                 },
               ),
               ListTile(
                 leading: const Icon(Icons.share_rounded),
                 title: Text(s.share),
-                onTap: () => Navigator.pop(ctx),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final local = await _ensureLocalFile(context, ref, file);
+                  if (local != null) {
+                    await Share.shareXFiles([XFile(local.path)], text: file.name);
+                  }
+                },
               ),
               ListTile(
                 leading: Icon(
@@ -478,6 +502,32 @@ Future<void> showFileActionsSheet(
       );
     },
   );
+}
+
+Future<File?> _ensureLocalFile(
+  BuildContext context,
+  WidgetRef ref,
+  DriveFile file,
+) async {
+  if (file.localPath != null &&
+      file.localPath!.isNotEmpty &&
+      await File(file.localPath!).exists()) {
+    return File(file.localPath!);
+  }
+  if (file.tdFileId == 0) return null;
+  try {
+    final downloaded = await ref
+        .read(uploadManagerProvider)
+        .downloadFile(file: file, tdFileId: file.tdFileId);
+    return downloaded;
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$e')),
+      );
+    }
+    return null;
+  }
 }
 
 Future<void> _showRenameDialog(

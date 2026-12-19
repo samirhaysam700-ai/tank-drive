@@ -85,7 +85,7 @@ class AppSettingsState {
     this.storageTarget = StorageTarget.tankDriveGroup,
     this.autoBackupEnabled = true,
     this.autoBackupWifiOnly = true,
-    this.encryptionEnabled = true,
+    this.encryptionEnabled = false,
     this.appLockEnabled = false,
     this.biometricEnabled = true,
     this.isPremiumTelegram = false,

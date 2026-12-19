@@ -10,44 +10,9 @@ import '../../telegram_service/telegram_service.dart';
 import '../widgets/common_widgets.dart';
 
 /// Complete Settings Screen covering Storage Target ("Tank Drive" group vs Saved Messages),
-/// Auto Backup, AES-256 Encryption Passphrase, App Lock PIN/Biometric, Theme/Language,
-/// Index Sync & Pinned Backup, API Credentials Change, and Logout & Wipe.
+/// Auto Backup, App Lock PIN/Biometric, Theme/Language, Index Sync, OTA Updates & Account.
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
-
-  Future<void> _setAesPassphrase(BuildContext context, WidgetRef ref) async {
-    final s = ref.read(stringsProvider);
-    final controller = TextEditingController();
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(s.t('كلمة مرور تشفير AES-256', 'AES-256 Encryption Passphrase')),
-        content: TextField(
-          controller: controller,
-          obscureText: true,
-          autofocus: true,
-          decoration: InputDecoration(
-            hintText: s.t('أدخل كلمة مرور قوية...', 'Enter strong passphrase...'),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
-          FilledButton(
-            onPressed: () async {
-              if (controller.text.trim().length >= 6) {
-                await ref
-                    .read(secureStoreProvider)
-                    .saveAesPassphrase(controller.text.trim());
-                ref.read(settingsProvider.notifier).toggleEncryption(true);
-              }
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: Text(s.save),
-          ),
-        ],
-      ),
-    );
-  }
 
   Future<void> _setAppPin(BuildContext context, WidgetRef ref) async {
     final s = ref.read(stringsProvider);
@@ -350,28 +315,12 @@ class SettingsScreen extends ConsumerWidget {
                 ],
                 const Divider(),
                 SwitchListTile(
-                  secondary: const Icon(Icons.enhanced_encryption_rounded),
-                  title: Text(s.t('تشفير AES-256 قبل الرفع',
-                      'Client-side AES-256 Encryption')),
-                  subtitle: Text(s.t('تشفير الملفات بكلمة سرك قبل وصولها لتليجرام',
-                      'Encrypt files with your passphrase before uploading')),
-                  value: settings.encryptionEnabled,
-                  onChanged: (enabled) {
-                    if (enabled) {
-                      _setAesPassphrase(context, ref);
-                    } else {
-                      notifier.toggleEncryption(false);
-                    }
-                  },
-                ),
-                const Divider(),
-                SwitchListTile(
                   secondary: const Icon(Icons.fingerprint_rounded),
                   title: Text(s.t('قفل التطبيق (بصمة / PIN)',
                       'App Lock (Biometric / PIN)')),
                   subtitle: Text(s.t(
-                    'يُقفل التطبيق تلقائياً ويطلب بصمتك الحقيقية عند الرجوع إليه',
-                    'Locks automatically and asks for your fingerprint on resume',
+                    'يُقفل التطبيق عند إغلاقه بالكامل وفتحه مجدداً فقط',
+                    'Locks only when reopening after full close (stays unlocked in RAM)',
                   )),
                   value: settings.appLockEnabled,
                   onChanged: (enabled) {

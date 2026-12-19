@@ -123,8 +123,8 @@ class UploadManagerService {
       topicId: topicId,
       folderName: folderName,
       localPath: localPath,
-      encrypt: encrypt,
-      encryptionPassphrase: encryptionPassphrase,
+      encrypt: false, // AES password encryption disabled by user preference
+      encryptionPassphrase: null,
       maxChunkBytes: maxChunk,
       tags: tags,
     );
@@ -164,7 +164,6 @@ class UploadManagerService {
 
     final startTime = DateTime.now();
     _updateTask(job.taskId, status: TransferStatus.active, errorMessage: '');
-    File? tempEncryptedFile;
 
     try {
       await ForegroundTransferService.startIfNeeded(
@@ -173,22 +172,11 @@ class UploadManagerService {
       );
 
       final tempDir = await getTemporaryDirectory();
-      File workingFile = File(job.localPath);
+      final workingFile = File(job.localPath);
       final origSize = await workingFile.length();
       final sha = await chunkEngine.computeSha256(workingFile);
 
-      // 1. Optional client-side AES-256 encryption before uploading to Telegram
-      if (job.encrypt) {
-        final pass = job.encryptionPassphrase ?? '';
-        tempEncryptedFile = File(p.join(tempDir.path, 'enc_${job.taskId}.tdk'));
-        workingFile = await aes.encryptFile(
-          input: workingFile,
-          output: tempEncryptedFile,
-          passphrase: pass,
-        );
-      }
-
-      // 2. Automatic chunking if file exceeds 2GB (or 4GB for Premium)
+      // 1. Automatic chunking if file exceeds 2GB (or 4GB for Premium) — zero AES wrapping
       final chunks = await chunkEngine.splitIfNeeded(
         sourceFile: workingFile,
         tempDir: tempDir,
@@ -212,25 +200,16 @@ class UploadManagerService {
           if (job.cancelled) return;
         }
 
-        final meta = FileCaptionMetadata(
-          name: origName,
-          extension: ext,
-          category: category,
-          sizeBytes: origSize,
-          uploadedAt: now,
-          tags: job.tags,
-          isEncrypted: job.encrypt,
-          chunkGroupId: chunks.length > 1 ? chunk.groupId : null,
-          chunkIndex: chunk.index,
-          chunkTotal: chunk.totalChunks,
-          sha256: sha,
-        );
+        // Clean human-readable caption inside Telegram (no raw JSON dump!)
+        final cleanCaption = chunks.length > 1
+            ? '$origName (جزء ${chunk.index + 1}/${chunk.totalChunks})'
+            : origName;
 
         final sent = await telegram.sendDocument(
           chatId: job.chatId,
           topicId: job.topicId,
           localPath: chunk.localPath,
-          captionJson: meta.toCompactJson(),
+          captionJson: cleanCaption,
         );
 
         final msgId = (sent['id'] as num?)?.toInt() ?? 0;
@@ -281,12 +260,14 @@ class UploadManagerService {
         );
       }
 
-      // 3. Upsert into SQLite local index
+      // 3. Upsert into SQLite local index (save localPath for instant in-app thumbnail & preview!)
       final fileId = chunks.length > 1 ? chunks.first.groupId : 'msg_$primaryMsgId';
       await indexService.db.upsertFile(
         DriveFile(
           id: fileId,
           messageId: primaryMsgId,
+          tdFileId: primaryTdFileId,
+          localPath: chunks.length == 1 ? job.localPath : null,
           topicId: job.topicId,
           folderName: job.folderName,
           name: origName,
@@ -294,12 +275,13 @@ class UploadManagerService {
           category: category,
           sizeBytes: origSize,
           uploadedAt: now,
-          isEncrypted: job.encrypt,
+          isEncrypted: false,
           chunkCount: chunks.length,
           tags: job.tags,
           previewTint: category.color,
         ),
         tdFileId: primaryTdFileId,
+        localPath: chunks.length == 1 ? job.localPath : null,
         chunkGroupId: chunks.length > 1 ? chunks.first.groupId : null,
         sha256: sha,
       );
@@ -332,12 +314,6 @@ class UploadManagerService {
         status: TransferStatus.failed,
         errorMessage: e.toString(),
       );
-    } finally {
-      if (tempEncryptedFile != null && await tempEncryptedFile.exists()) {
-        try {
-          await tempEncryptedFile.delete();
-        } catch (_) {}
-      }
     }
   }
 
@@ -368,6 +344,15 @@ class UploadManagerService {
       final downloadsDir = Directory(p.join(docsDir.path, 'TankDriveDownloads'));
       await downloadsDir.create(recursive: true);
 
+      if (file.localPath != null && await File(file.localPath!).exists()) {
+        _updateTask(
+          taskId,
+          status: TransferStatus.completed,
+          transferredBytes: file.sizeBytes,
+        );
+        return File(file.localPath!);
+      }
+
       File assembled;
       if (file.chunkCount > 1 && chunkGroupId != null) {
         final chunks = await indexService.db.getChunksForGroup(chunkGroupId);
@@ -391,6 +376,9 @@ class UploadManagerService {
         final localPath = await telegram.downloadFile(tdFileId: tdFileId);
         assembled = File(localPath);
       }
+
+      await indexService.db.updateLocalPath(file.id, assembled.path);
+      onIndexChanged?.call();
 
       File finalFile = assembled;
       if (file.isEncrypted) {

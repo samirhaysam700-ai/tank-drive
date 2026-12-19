@@ -683,7 +683,7 @@ class TdlibTelegramService implements TelegramService {
           '@type': 'inputFileLocal',
           'path': localPath,
         },
-        'disable_content_type_detection': true,
+        'disable_content_type_detection': false,
       },
       'caption': {
         '@type': 'formattedText',

@@ -239,8 +239,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     label: s.t('بدون سيرفر مطوّر', 'Zero dev servers'),
                   ),
                   _FeaturePill(
-                    icon: Icons.enhanced_encryption_rounded,
-                    label: s.t('تشفير اختياري AES-256', 'Optional AES-256'),
+                    icon: Icons.hd_rounded,
+                    label: s.t('جودة أصلية بدون ضغط', 'Original quality'),
                   ),
                 ],
               ),

@@ -111,6 +111,10 @@ class StorageIndexService {
     final docFile = doc?['document'] as Map<String, dynamic>?;
     final tdFileId = (docFile?['id'] as num?)?.toInt() ?? 0;
     final docSize = (docFile?['size'] as num?)?.toInt() ?? 0;
+    final localMap = docFile?['local'] as Map<String, dynamic>?;
+    final localPath = (localMap?['is_downloading_completed'] == true)
+        ? (localMap?['path'] as String?)
+        : null;
     final msgId = (msg['id'] as num).toInt();
     final topicObj = msg['topic_id'] as Map<String, dynamic>?;
     final topicId = ((topicObj?['forum_topic_id'] ?? msg['message_thread_id']) as num?)?.toInt() ?? 1;
@@ -118,7 +122,13 @@ class StorageIndexService {
         ((content?['caption'] as Map<String, dynamic>?)?['text'] as String?) ?? '';
 
     final meta = FileCaptionMetadata.tryParse(captionText);
-    final resolvedName = meta?.name ?? (fileName.isNotEmpty ? fileName : 'file_$msgId');
+    final plainCaption = (meta == null && captionText.trim().isNotEmpty)
+        ? captionText.trim()
+        : '';
+    final resolvedName = meta?.name ??
+        (fileName.isNotEmpty
+            ? fileName
+            : (plainCaption.isNotEmpty ? plainCaption : 'file_$msgId'));
     final ext = meta?.extension ?? FileCaptionMetadata.extractExtension(resolvedName);
     final category = meta?.category ?? FileCaptionMetadata.detectCategoryFromExtension(ext);
     final folderName = topicNames[topicId] ?? 'General';
@@ -142,6 +152,8 @@ class StorageIndexService {
       DriveFile(
         id: fileId,
         messageId: msgId,
+        tdFileId: tdFileId,
+        localPath: localPath,
         topicId: topicId,
         folderName: folderName,
         name: resolvedName,
@@ -158,6 +170,7 @@ class StorageIndexService {
         previewTint: category.color,
       ),
       tdFileId: tdFileId,
+      localPath: localPath,
       chunkGroupId: meta?.chunkGroupId,
       sha256: meta?.sha256,
     );

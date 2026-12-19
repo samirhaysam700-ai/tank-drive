@@ -40,7 +40,7 @@ class IndexedChunkRecord {
 /// Fast local SQLite database indexing all Tank Drive folders (Topics), files, chunks, favorites, and 30-day Trash.
 class StorageDatabase {
   static const _dbName = 'tank_drive_index.db';
-  static const _dbVersion = 1;
+  static const _dbVersion = 2;
 
   Database? _db;
 
@@ -52,8 +52,17 @@ class StorageDatabase {
       path,
       version: _dbVersion,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
     return _db!;
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      try {
+        await db.execute('ALTER TABLE files ADD COLUMN local_path TEXT');
+      } catch (_) {}
+    }
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -74,6 +83,7 @@ class StorageDatabase {
         id TEXT PRIMARY KEY,
         message_id INTEGER NOT NULL,
         td_file_id INTEGER NOT NULL DEFAULT 0,
+        local_path TEXT,
         topic_id INTEGER NOT NULL,
         folder_name TEXT NOT NULL,
         name TEXT NOT NULL,
@@ -196,16 +206,20 @@ class StorageDatabase {
   Future<void> upsertFile(
     DriveFile file, {
     int tdFileId = 0,
+    String? localPath,
     String? chunkGroupId,
     String? sha256,
   }) async {
     final db = await database;
+    final resolvedTdFileId = tdFileId != 0 ? tdFileId : file.tdFileId;
+    final resolvedLocalPath = localPath ?? file.localPath;
     await db.insert(
       'files',
       {
         'id': file.id,
         'message_id': file.messageId,
-        'td_file_id': tdFileId,
+        'td_file_id': resolvedTdFileId,
+        'local_path': resolvedLocalPath,
         'topic_id': file.topicId,
         'folder_name': file.folderName,
         'name': file.name,
@@ -298,6 +312,16 @@ class StorageDatabase {
     );
 
     return rows.map(_rowToDriveFile).toList();
+  }
+
+  Future<void> updateLocalPath(String fileId, String localPath) async {
+    final db = await database;
+    await db.update(
+      'files',
+      {'local_path': localPath},
+      where: 'id = ?',
+      whereArgs: [fileId],
+    );
   }
 
   Future<void> setFavorite(String fileId, bool isFavorite) async {
@@ -461,6 +485,8 @@ class StorageDatabase {
     return DriveFile(
       id: r['id'] as String,
       messageId: (r['message_id'] as num).toInt(),
+      tdFileId: (r['td_file_id'] as num?)?.toInt() ?? 0,
+      localPath: r['local_path'] as String?,
       topicId: (r['topic_id'] as num).toInt(),
       folderName: r['folder_name'] as String,
       name: r['name'] as String,

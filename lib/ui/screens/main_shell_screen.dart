@@ -1,7 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/errors/app_errors.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/providers/app_providers.dart';
 import '../widgets/common_widgets.dart';
@@ -44,23 +43,6 @@ class _MainShellScreenState extends ConsumerState<MainShellScreen> {
     }
 
     final settings = ref.read(settingsProvider);
-    final passphrase = settings.encryptionEnabled
-        ? await ref.read(secureStoreProvider).readAesPassphrase()
-        : null;
-
-    if (settings.encryptionEnabled && (passphrase == null || passphrase.isEmpty)) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            const TankException(TankErrorCode.encryptionPasswordRequired)
-                .localizedMessage(isAr: s.isAr),
-          ),
-        ),
-      );
-      return;
-    }
-
     final manager = ref.read(uploadManagerProvider);
     for (final picked in result.files) {
       final path = picked.path;
@@ -70,8 +52,8 @@ class _MainShellScreenState extends ConsumerState<MainShellScreen> {
         topicId: 1,
         folderName: 'General',
         localPath: path,
-        encrypt: settings.encryptionEnabled,
-        encryptionPassphrase: passphrase,
+        encrypt: false,
+        encryptionPassphrase: null,
         isPremiumAccount: settings.isPremiumTelegram,
       );
     }

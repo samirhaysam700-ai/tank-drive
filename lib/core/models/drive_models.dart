@@ -53,6 +53,8 @@ extension FileCategoryX on FileCategory {
 class DriveFile {
   final String id;
   final int messageId;
+  final int tdFileId;
+  final String? localPath;
   final int topicId;
   final String folderName;
   final String name;
@@ -70,6 +72,8 @@ class DriveFile {
   const DriveFile({
     required this.id,
     required this.messageId,
+    this.tdFileId = 0,
+    this.localPath,
     required this.topicId,
     required this.folderName,
     required this.name,
@@ -95,6 +99,8 @@ class DriveFile {
 
   DriveFile copyWith({
     String? name,
+    int? tdFileId,
+    String? localPath,
     int? topicId,
     String? folderName,
     bool? isFavorite,
@@ -104,6 +110,8 @@ class DriveFile {
     return DriveFile(
       id: id,
       messageId: messageId,
+      tdFileId: tdFileId ?? this.tdFileId,
+      localPath: localPath ?? this.localPath,
       topicId: topicId ?? this.topicId,
       folderName: folderName ?? this.folderName,
       name: name ?? this.name,
