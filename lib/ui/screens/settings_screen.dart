@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/errors/app_errors.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/providers/app_providers.dart';
+import '../../core/services/ota_updater_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../telegram_service/telegram_service.dart';
 import '../widgets/common_widgets.dart';
@@ -108,6 +109,91 @@ class SettingsScreen extends ConsumerWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(e.localizedMessage(isAr: s.isAr))),
+        );
+      }
+    }
+  }
+
+  Future<void> _checkForOtaUpdate(BuildContext context, WidgetRef ref) async {
+    final s = ref.read(stringsProvider);
+    final updater = OtaUpdaterService();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(s.t('جاري التحقق من تحديثات GitHub...', 'Checking GitHub Releases...'))),
+    );
+    try {
+      final release = await updater.checkForUpdate();
+      if (!context.mounted) return;
+      if (release == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(s.t(
+              'أنت تستخدم أحدث إصدار (${OtaUpdaterService.currentVersion})',
+              'You are on the latest version (${OtaUpdaterService.currentVersion})',
+            )),
+          ),
+        );
+        return;
+      }
+
+      double progress = 0;
+      bool downloading = false;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setState) => AlertDialog(
+            title: Text(s.t('تحديث جديد متاح (${release.tagName})', 'Update Available (${release.tagName})')),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(release.notes),
+                if (downloading) ...[
+                  const SizedBox(height: 16),
+                  LinearProgressIndicator(value: progress),
+                  const SizedBox(height: 6),
+                  Text('${(progress * 100).round()}%'),
+                ],
+              ],
+            ),
+            actions: [
+              if (!downloading)
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(s.cancel),
+                ),
+              FilledButton(
+                onPressed: downloading
+                    ? null
+                    : () async {
+                        setState(() => downloading = true);
+                        try {
+                          await updater.downloadAndInstall(
+                            release,
+                            onProgress: (p) {
+                              if (ctx.mounted) setState(() => progress = p);
+                            },
+                          );
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            Navigator.pop(ctx);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('$e')),
+                            );
+                          }
+                        }
+                      },
+                child: Text(s.t('تحميل وتثبيت التحديث', 'Download & Install')),
+              ),
+            ],
+          ),
+        ),
+      );
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(s.t('تعذر التحقق من التحديثات: $e', 'Update check failed: $e'))),
         );
       }
     }
@@ -378,6 +464,17 @@ class SettingsScreen extends ConsumerWidget {
                   title: Text(s.t('مسح كاش التصغيرات', 'Clear Thumbnail Cache')),
                   trailing: Text(formatBytes(settings.localCacheBytes)),
                   onTap: notifier.clearCache,
+                ),
+                const Divider(),
+                ListTile(
+                  leading: const Icon(Icons.system_update_rounded),
+                  title: Text(s.t('التحقق من التحديثات الهوائية (GitHub)',
+                      'Check for OTA Updates (GitHub)')),
+                  subtitle: Text(
+                    'v${OtaUpdaterService.currentVersion} (build ${OtaUpdaterService.currentBuildNumber})',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => _checkForOtaUpdate(context, ref),
                 ),
               ],
             ),
