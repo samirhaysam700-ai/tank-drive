@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
@@ -53,15 +54,20 @@ class OtaUpdaterService {
       final notes = (json['body'] as String?) ?? '';
       final assets = (json['assets'] as List?) ?? const [];
 
+      final preferredAbi = _preferredAbiToken();
       Map<String, dynamic>? apkAsset;
+      Map<String, dynamic>? fallbackApkAsset;
       for (final item in assets) {
         final map = item as Map<String, dynamic>;
-        final name = (map['name'] as String?) ?? '';
-        if (name.endsWith('.apk')) {
+        final name = ((map['name'] as String?) ?? '').toLowerCase();
+        if (!name.endsWith('.apk')) continue;
+        fallbackApkAsset ??= map;
+        if (preferredAbi != null && name.contains(preferredAbi)) {
           apkAsset = map;
           break;
         }
       }
+      apkAsset ??= fallbackApkAsset;
       if (apkAsset == null) return null;
 
       final remoteBuild = _extractBuildNumber(tag);
@@ -120,6 +126,17 @@ class OtaUpdaterService {
       );
     } finally {
       client.close(force: true);
+    }
+  }
+
+  static String? _preferredAbiToken() {
+    switch (Abi.current()) {
+      case Abi.androidArm64:
+        return 'arm64-v8a';
+      case Abi.androidArm:
+        return 'armeabi-v7a';
+      default:
+        return null;
     }
   }
 

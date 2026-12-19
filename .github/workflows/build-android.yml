@@ -78,25 +78,29 @@ jobs:
           flutter analyze --no-fatal-infos
           flutter test
 
-      - name: Build signed Release APK with auto-incrementing versionCode
+      - name: Build signed Release APKs (split per ABI) with auto-incrementing versionCode
         env:
           BUILD_NUM: ${{ github.run_number }}
         run: |
           flutter build apk --release \
+            --split-per-abi \
             --target-platform android-arm64,android-arm \
             --build-number="$BUILD_NUM" \
             --build-name="1.0.$BUILD_NUM" \
             --dart-define=APP_BUILD_NUMBER="$BUILD_NUM" \
             --dart-define=APP_VERSION="1.0.$BUILD_NUM"
 
-      - name: Rename release APK
-        run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/TankDrive-release.apk
+      - name: Prepare release APKs
+        run: |
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk build/app/outputs/flutter-apk/TankDrive-arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk build/app/outputs/flutter-apk/TankDrive-armeabi-v7a.apk
+          ls -lh build/app/outputs/flutter-apk/TankDrive-*.apk
 
-      - name: Upload APK Artifact
+      - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: TankDrive-release-apk
-          path: build/app/outputs/flutter-apk/TankDrive-release.apk
+          name: TankDrive-release-apks
+          path: build/app/outputs/flutter-apk/TankDrive-*.apk
           retention-days: 30
 
       - name: Publish OTA GitHub Release
@@ -106,6 +110,9 @@ jobs:
           name: Tank Drive v1.0.${{ github.run_number }}
           body: |
             إصدار موقّع تلقائياً لتطبيق **Tank Drive** (Build #${{ github.run_number }}).
-            يدعم التثبيت المباشر فوق الإصدارات السابقة بدون حذف البيانات والتحديث الهوائي (OTA) من داخل الإعدادات.
-          files: build/app/outputs/flutter-apk/TankDrive-release.apk
+            - مقسّم حسب المعمارية (`TankDrive-arm64-v8a.apk` للأجهزة الحديثة، و `TankDrive-armeabi-v7a.apk` للأجهزة 32-بت) لتقليل حجم التحميل.
+            - يدعم التثبيت المباشر فوق الإصدارات السابقة بدون حذف البيانات والتحديث الهوائي (OTA) من داخل الإعدادات.
+          files: |
+            build/app/outputs/flutter-apk/TankDrive-arm64-v8a.apk
+            build/app/outputs/flutter-apk/TankDrive-armeabi-v7a.apk
           make_latest: true
