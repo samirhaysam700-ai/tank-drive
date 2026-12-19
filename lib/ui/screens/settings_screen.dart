@@ -470,7 +470,7 @@ class SettingsScreen extends ConsumerWidget {
                   leading: const Icon(Icons.system_update_rounded),
                   title: Text(s.t('التحقق من التحديثات الهوائية (GitHub)',
                       'Check for OTA Updates (GitHub)')),
-                  subtitle: Text(
+                  subtitle: const Text(
                     'v${OtaUpdaterService.currentVersion} (build ${OtaUpdaterService.currentBuildNumber})',
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
