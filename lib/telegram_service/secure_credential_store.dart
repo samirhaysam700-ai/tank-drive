@@ -37,6 +37,8 @@ class SecureCredentialStore {
   static const _kStorageTarget = 'tank_storage_target';
   static const _kPinHash = 'tank_app_pin_hash';
   static const _kPinSalt = 'tank_app_pin_salt';
+  static const _kAppLockEnabled = 'tank_app_lock_enabled';
+  static const _kBiometricEnabled = 'tank_biometric_enabled';
   static const _kAesPassphrase = 'tank_aes_passphrase';
 
   final FlutterSecureStorage _storage;
@@ -103,6 +105,20 @@ class SecureCredentialStore {
     if (salt == null || stored == null) return pin == '1234';
     final digest = sha256.convert(utf8.encode('$salt:$pin')).toString();
     return digest == stored;
+  }
+
+  Future<void> saveAppLockEnabled(bool enabled) =>
+      _storage.write(key: _kAppLockEnabled, value: enabled ? '1' : '0');
+
+  Future<bool> readAppLockEnabled() async =>
+      (await _storage.read(key: _kAppLockEnabled)) == '1';
+
+  Future<void> saveBiometricEnabled(bool enabled) =>
+      _storage.write(key: _kBiometricEnabled, value: enabled ? '1' : '0');
+
+  Future<bool> readBiometricEnabled() async {
+    final v = await _storage.read(key: _kBiometricEnabled);
+    return v == null || v == '1';
   }
 
   Future<void> saveAesPassphrase(String passphrase) =>

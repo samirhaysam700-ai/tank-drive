@@ -127,8 +127,20 @@ class AppSettingsState {
 
 class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
   final ThumbnailCacheService _cache;
-  AppSettingsNotifier(this._cache) : super(const AppSettingsState()) {
+  final SecureCredentialStore _store;
+  AppSettingsNotifier(this._cache, this._store) : super(const AppSettingsState()) {
     refreshCacheSize();
+    _loadPersistedLockSettings();
+  }
+
+  Future<void> _loadPersistedLockSettings() async {
+    try {
+      final lockOn = await _store.readAppLockEnabled();
+      final bioOn = await _store.readBiometricEnabled();
+      if (mounted) {
+        state = state.copyWith(appLockEnabled: lockOn, biometricEnabled: bioOn);
+      }
+    } catch (_) {}
   }
 
   void setThemeMode(ThemeMode mode) => state = state.copyWith(themeMode: mode);
@@ -139,8 +151,14 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
   void toggleAutoBackupWifi(bool v) =>
       state = state.copyWith(autoBackupWifiOnly: v);
   void toggleEncryption(bool v) => state = state.copyWith(encryptionEnabled: v);
-  void toggleAppLock(bool v) => state = state.copyWith(appLockEnabled: v);
-  void toggleBiometric(bool v) => state = state.copyWith(biometricEnabled: v);
+  void toggleAppLock(bool v) {
+    state = state.copyWith(appLockEnabled: v);
+    _store.saveAppLockEnabled(v);
+  }
+  void toggleBiometric(bool v) {
+    state = state.copyWith(biometricEnabled: v);
+    _store.saveBiometricEnabled(v);
+  }
 
   void updateAccount(TelegramAccountInfo info) {
     state = state.copyWith(
@@ -167,7 +185,10 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
 
 final settingsProvider =
     StateNotifierProvider<AppSettingsNotifier, AppSettingsState>(
-  (ref) => AppSettingsNotifier(ref.watch(thumbnailCacheProvider)),
+  (ref) => AppSettingsNotifier(
+    ref.watch(thumbnailCacheProvider),
+    ref.watch(secureStoreProvider),
+  ),
 );
 
 final stringsProvider = Provider<AppStrings>((ref) {

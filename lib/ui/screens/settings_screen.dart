@@ -369,6 +369,10 @@ class SettingsScreen extends ConsumerWidget {
                   secondary: const Icon(Icons.fingerprint_rounded),
                   title: Text(s.t('قفل التطبيق (بصمة / PIN)',
                       'App Lock (Biometric / PIN)')),
+                  subtitle: Text(s.t(
+                    'يُقفل التطبيق تلقائياً ويطلب بصمتك الحقيقية عند الرجوع إليه',
+                    'Locks automatically and asks for your fingerprint on resume',
+                  )),
                   value: settings.appLockEnabled,
                   onChanged: (enabled) {
                     if (enabled) {
@@ -380,9 +384,18 @@ class SettingsScreen extends ConsumerWidget {
                 ),
                 if (settings.appLockEnabled) ...[
                   const Divider(),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.verified_user_outlined),
+                    title: Text(s.t('تفعيل بصمة الإصبع الحقيقية',
+                        'Enable Real Fingerprint Unlock')),
+                    value: settings.biometricEnabled,
+                    onChanged: notifier.toggleBiometric,
+                  ),
+                  const Divider(),
                   ListTile(
                     leading: const Icon(Icons.lock_open_rounded),
-                    title: Text(s.t('معاينة شاشة القفل', 'Preview Lock Screen')),
+                    title: Text(s.t('تجربة شاشة القفل والبصمة الآن',
+                        'Test Lock & Fingerprint Now')),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => context.push('/lock'),
                   ),
