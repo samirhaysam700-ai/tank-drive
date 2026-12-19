@@ -159,7 +159,7 @@ class StorageDatabase {
       return DriveFolder(
         topicId: (r['topic_id'] as num).toInt(),
         name: r['name'] as String,
-        icon: IconData((r['icon_code'] as num).toInt(), fontFamily: 'MaterialIcons'),
+        icon: _iconFromCodePoint((r['icon_code'] as num).toInt()),
         color: Color((r['color_value'] as num).toInt()),
         itemCount: (r['item_count'] as num).toInt(),
         totalBytes: (r['total_bytes'] as num).toInt(),
@@ -167,6 +167,25 @@ class StorageDatabase {
         isAutoBackup: (r['is_auto_backup'] as num) == 1,
       );
     }).toList();
+  }
+
+  static IconData _iconFromCodePoint(int codePoint) {
+    if (codePoint == Icons.home_work_rounded.codePoint) {
+      return Icons.home_work_rounded;
+    }
+    if (codePoint == Icons.photo_camera_back_rounded.codePoint) {
+      return Icons.photo_camera_back_rounded;
+    }
+    if (codePoint == Icons.work_rounded.codePoint) {
+      return Icons.work_rounded;
+    }
+    if (codePoint == Icons.movie_creation_rounded.codePoint) {
+      return Icons.movie_creation_rounded;
+    }
+    if (codePoint == Icons.menu_book_rounded.codePoint) {
+      return Icons.menu_book_rounded;
+    }
+    return Icons.folder_rounded;
   }
 
   Future<void> deleteFolder(int topicId) async {
