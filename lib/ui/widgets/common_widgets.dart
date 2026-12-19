@@ -4,7 +4,7 @@ import '../../core/models/drive_models.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_colors.dart';
 
-/// Custom geometric Armored Vault Shield + Cloud brand mark for Tank Drive.
+/// Official Tank Drive brand mark using the user's TD Cloud & Folder icon asset.
 class TankLogoMark extends StatelessWidget {
   final double size;
   const TankLogoMark({super.key, this.size = 44});
@@ -12,78 +12,31 @@ class TankLogoMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final radius = BorderRadius.circular(size * 0.24);
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            scheme.primary,
-            AppColors.tealLight,
-          ],
-        ),
-        borderRadius: BorderRadius.circular(size * 0.28),
+        borderRadius: radius,
         boxShadow: [
           BoxShadow(
-            color: scheme.primary.withValues(alpha: 0.28),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+            color: scheme.primary.withValues(alpha: 0.34),
+            blurRadius: size * 0.36,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
-      child: CustomPaint(
-        painter: _TankVaultPainter(),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Image.asset(
+          'assets/images/app_icon.png',
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+        ),
       ),
     );
   }
-}
-
-class _TankVaultPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-
-    // Armored hexagonal vault shield
-    final shield = Path()
-      ..moveTo(w * 0.50, h * 0.16)
-      ..lineTo(w * 0.80, h * 0.28)
-      ..lineTo(w * 0.80, h * 0.56)
-      ..lineTo(w * 0.50, h * 0.84)
-      ..lineTo(w * 0.20, h * 0.56)
-      ..lineTo(w * 0.20, h * 0.28)
-      ..close();
-
-    canvas.drawPath(
-      shield,
-      Paint()..color = Colors.white.withValues(alpha: 0.94),
-    );
-
-    // Upload chevron carved inside vault
-    final chevron = Paint()
-      ..color = const Color(0xFF0F766E)
-      ..strokeWidth = w * 0.07
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..style = PaintingStyle.stroke;
-
-    final cPath = Path()
-      ..moveTo(w * 0.37, h * 0.53)
-      ..lineTo(w * 0.50, h * 0.39)
-      ..lineTo(w * 0.63, h * 0.53);
-    canvas.drawPath(cPath, chevron);
-
-    canvas.drawLine(
-      Offset(w * 0.50, h * 0.41),
-      Offset(w * 0.50, h * 0.65),
-      chevron,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 /// Privacy reassurance banner reminding the user their data never leaves their Telegram account.

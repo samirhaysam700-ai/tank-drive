@@ -6,16 +6,17 @@ class AppTheme {
 
   static ThemeData light() {
     final scheme = ColorScheme.fromSeed(
-      seedColor: AppColors.goldLight,
+      seedColor: AppColors.azureLight,
       brightness: Brightness.light,
-      primary: AppColors.goldLight,
+      primary: AppColors.azureLight,
       onPrimary: Colors.white,
-      primaryContainer: AppColors.goldSoftLight,
-      onPrimaryContainer: const Color(0xFF3E2900),
-      secondary: AppColors.tealLight,
+      primaryContainer: AppColors.azureSoftLight,
+      onPrimaryContainer: const Color(0xFF002B66),
+      secondary: AppColors.goldLight,
       onSecondary: Colors.white,
-      secondaryContainer: AppColors.tealSoftLight,
-      onSecondaryContainer: const Color(0xFF083935),
+      secondaryContainer: AppColors.goldSoftLight,
+      onSecondaryContainer: const Color(0xFF472C00),
+      tertiary: AppColors.tealLight,
       surface: AppColors.lightSurface,
       onSurface: AppColors.lightTextPrimary,
       surfaceContainerHighest: AppColors.lightSurfaceVariant,
@@ -35,16 +36,17 @@ class AppTheme {
 
   static ThemeData dark() {
     final scheme = ColorScheme.fromSeed(
-      seedColor: AppColors.goldDark,
+      seedColor: AppColors.azureDark,
       brightness: Brightness.dark,
-      primary: AppColors.goldDark,
-      onPrimary: const Color(0xFF1F1600),
-      primaryContainer: AppColors.goldSoftDark,
-      onPrimaryContainer: AppColors.goldDark,
-      secondary: AppColors.tealDark,
-      onSecondary: const Color(0xFF042623),
-      secondaryContainer: AppColors.tealSoftDark,
-      onSecondaryContainer: AppColors.tealDark,
+      primary: AppColors.azureDark,
+      onPrimary: const Color(0xFF001E38),
+      primaryContainer: AppColors.azureSoftDark,
+      onPrimaryContainer: const Color(0xFFD4ECFF),
+      secondary: AppColors.goldDark,
+      onSecondary: const Color(0xFF2B1C00),
+      secondaryContainer: AppColors.goldSoftDark,
+      onSecondaryContainer: AppColors.goldDark,
+      tertiary: AppColors.tealDark,
       surface: AppColors.darkSurface,
       onSurface: AppColors.darkTextPrimary,
       surfaceContainerHighest: AppColors.darkSurfaceVariant,
@@ -83,7 +85,7 @@ class AppTheme {
         titleTextStyle: TextStyle(
           color: textPrimary,
           fontSize: 20,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w800,
         ),
       ),
       cardTheme: CardThemeData(
@@ -109,7 +111,7 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: scheme.primary, width: 1.6),
+          borderSide: BorderSide(color: scheme.primary, width: 1.7),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
